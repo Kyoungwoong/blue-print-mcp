@@ -142,22 +142,32 @@ function build(graph: DependencyGraph, q: EffectiveQuery): OutputDocument {
       if (to === from) continue;
       const targets = byTarget.get(from) ?? new Map<string, Dependency[]>();
       byTarget.set(from, targets);
-      targets.set(to, [...(targets.get(to) ?? []), e]);
+      const edges = targets.get(to) ?? [];
+      edges.push(e);
+      targets.set(to, edges);
     }
     const total = (ns: string) => (incoming.get(ns) ?? 0) + (outgoing.get(ns) ?? 0);
     const types = new Map(view.namespaces.map((n) => [n.id, n.types]));
-    const packages = [...byTarget.keys()].filter(inScope).sort((a, b) => total(b) - total(a) || byString(a, b));
+    // Every source package is a group, so the overview names them all. A package with no
+    // outgoing dependencies lists who uses it (package level, so no edge is written twice).
+    const packages = view.namespaces.map((n) => n.id).filter(inScope).sort((a, b) => total(b) - total(a) || byString(a, b));
     for (const ns of packages) {
-      const targets = [...byTarget.get(ns)!].sort(([a, ea], [b, eb]) => eb.length - ea.length || byString(a, b));
+      const targets = [...(byTarget.get(ns) ?? [])].sort(([a, ea], [b, eb]) => eb.length - ea.length || byString(a, b));
+      const users = view.edges.filter((e) => e.to === ns).sort((a, b) => b.typeEdges - a.typeEdges || byString(a.from, b.from));
       const group: OutputGroup = {
         name: show(ns),
         head:
           `${show(ns)}: ${plural(types.get(ns) ?? 0, "type")}, ` +
           `${outgoing.get(ns) ?? 0} out, ${incoming.get(ns) ?? 0} in, ${external.get(ns) ?? 0} external`,
-        sections: targets.map(([to, edges]) => ({
-          head: `-> ${show(to)} (${plural(edges.length, "type edge")})`,
-          items: edges.map((e) => edgeItem(e, local(e.from, ns), local(e.to, to))),
-        })),
+        sections:
+          targets.length > 0
+            ? targets.map(([to, edges]) => ({
+                head: `-> ${show(to)} (${plural(edges.length, "type edge")})`,
+                items: edges.map((e) => edgeItem(e, local(e.from, ns), local(e.to, to))),
+              }))
+            : users.length > 0
+              ? [{ head: "no outgoing dependencies; used by", items: users.map((e) => ({ label: `<- ${show(e.from)} (${plural(e.typeEdges, "type edge")})` })) }]
+              : [{ head: "no dependencies on other packages", items: [{ label: "(none)" }] }],
       };
       const narrow = narrowing(q, { namespaces: [ns], section: "dependencies" });
       if (narrow) group.narrow = narrow;
@@ -178,6 +188,9 @@ function build(graph: DependencyGraph, q: EffectiveQuery): OutputDocument {
     q.namespaces.length > 0 ? `namespaces=${JSON.stringify(q.namespaces)}` : "",
     q.section !== "all" ? `section=${quote(q.section)}` : "",
   ].filter(Boolean);
+  const known = new Set(view.namespaces.map((n) => n.id));
+  const unknown = q.namespaces.filter((n) => !known.has(n));
+  if (unknown.length > 0) scope.push(`(no such source namespace: ${unknown.map(show).join(", ")})`);
   if (scope.length > 0) summary.scope = `Scope: ${scope.join(" ")}.`;
 
   return { summary, groups, diagnostics: diagnosticLines(graph), params: serialize(q) };
@@ -241,6 +254,9 @@ export function renderDependencyGraph(graph: DependencyGraph, options: GraphOutp
         `the narrowing parameters differ from the ones this cursor was issued for (${cursor.params}).`,
         "Omit namespaces and section when passing cursor, or call again without cursor for the new scope.",
       );
+    }
+    if (serialize(stored) !== cursor.params) {
+      return invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
     }
     effective = stored;
   }

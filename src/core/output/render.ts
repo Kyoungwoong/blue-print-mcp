@@ -1,7 +1,7 @@
 // Budgeted, grouped text for LLM readers (ADR-0007). Language-neutral and free of MCP types:
 // views turn analysis results into an OutputDocument, this module lays it out within a budget.
 import { createHash } from "node:crypto";
-import { type CursorState, encodeCursor, FINGERPRINT_BYTES } from "./cursor.ts";
+import { type CursorState, encodeCursor, FINGERPRINT_BYTES, MAX_PARAMS_BYTES, paramsBytes } from "./cursor.ts";
 import { clip, clipMiddle } from "./text.ts";
 
 export const DEFAULT_BUDGET = 12_000;
@@ -15,7 +15,8 @@ export const LIMITS = {
   sectionHead: 500,
   item: 500,
   overviewShare: 0.4,
-  /** The tail: omission notice + diagnostics summary + cursor, separators included. */
+  /** The tail: omission notice + diagnostics summary + cursor. Every cap below includes the blank
+   *  line before its block (one character more in the joined text), so the tail stays under 1,940. */
   tail: 2_000,
   omission: 600,
   diagnostics: 600,
@@ -76,6 +77,7 @@ export interface ErrorReport {
 }
 
 const CONTINUED = " (continued)";
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Error text: kind and next action first, details after, never over LIMITS.error. */
 export function renderError(report: ErrorReport): OutputResult {
@@ -186,7 +188,7 @@ function diagnosticsBlock(lines: readonly string[]): string[] {
 }
 
 function overview(doc: OutputDocument, total: number, cap: number): string[] {
-  const lines = ["", `Overview: ${doc.groups.length} groups, ${total} items.`];
+  const lines = ["", `Overview: ${plural(doc.groups.length, "group")}, ${plural(total, "item")}.`];
   const groups = doc.groups;
   for (let i = 0; i < groups.length; i++) {
     const line = `- ${clip(groups[i]!.head, LIMITS.groupHead - 2)}`;
@@ -194,7 +196,7 @@ function overview(doc: OutputDocument, total: number, cap: number): string[] {
     // Room for the "and N more" line, with a spare digit: N may be one larger when it is used.
     const more = rest > 0 ? `- … and ${rest + 1} more groups`.length + 1 : 0;
     if (cost(lines) + line.length + 1 + more > cap) {
-      lines.push(`- … and ${groups.length - i} more groups`);
+      lines.push(`- … and ${plural(groups.length - i, "more group")}`);
       break;
     }
     lines.push(line);
@@ -206,7 +208,7 @@ function omission(doc: OutputDocument, flat: readonly Position[], next: number):
   const at = flat[next]!.group;
   const group = doc.groups[at]!;
   const remaining = flat.slice(next).filter((p) => p.group === at).length;
-  const stopped = `Omitted: ${clip(group.name, 200)} has ${remaining} more items`;
+  const stopped = `Omitted: ${clip(group.name, 200)} has ${plural(remaining, "more item")}`;
   const narrow = group.narrow ? `; narrow with ${group.narrow}` : "";
   const others = doc.groups.slice(at + 1).map((g) => clip(g.name, 100));
   const max = LIMITS.omission - 1;
@@ -214,7 +216,7 @@ function omission(doc: OutputDocument, flat: readonly Position[], next: number):
     let text = `${stopped}${withNarrow ? narrow : ""}.`;
     if (others.length > 0) {
       const listed = others.slice(0, names);
-      text += ` ${others.length} more groups${listed.length > 0 ? `: ${listed.join(", ")}${names < others.length ? ", …" : ""}` : ""}.`;
+      text += ` ${plural(others.length, "more group")}${listed.length > 0 ? `: ${listed.join(", ")}${names < others.length ? ", …" : ""}` : ""}.`;
     }
     return text;
   };
@@ -236,6 +238,13 @@ function omission(doc: OutputDocument, flat: readonly Position[], next: number):
 export function renderDocument(doc: OutputDocument, budget: number, cursor?: CursorState): OutputResult {
   const invalid = budgetError(budget);
   if (invalid) return invalid;
+  if (paramsBytes(doc.params) > MAX_PARAMS_BYTES) {
+    return renderError({
+      kind: "invalid-parameter",
+      message: `the narrowing parameters are longer than ${MAX_PARAMS_BYTES} bytes.`,
+      next: "Call again with fewer or shorter narrowing parameters.",
+    });
+  }
   const flat = flatten(doc.groups);
   const total = flat.length;
   const print = fingerprint(doc);
@@ -255,9 +264,13 @@ export function renderDocument(doc: OutputDocument, budget: number, cursor?: Cur
     return { ok: true, text: [firstLine(doc.summary, 0, 0, 0), "", "Nothing to show for this scope.", ...diagnostics].join("\n") };
   }
 
-  const all = details(doc, flat, start, Infinity);
-  const whole = [firstLine(doc.summary, start, total, total), ...all.lines, ...diagnostics].join("\n");
-  if (whole.length <= budget) return { ok: true, text: whole };
+  // Everything left fits? Lay it out against the whole budget and stop at the first overflow.
+  const top = firstLine(doc.summary, start, total, total);
+  const all = details(doc, flat, start, budget - top.length - cost(diagnostics));
+  if (all.next === total) {
+    const whole = [top, ...all.lines, ...diagnostics].join("\n");
+    if (whole.length <= budget) return { ok: true, text: whole };
+  }
 
   const intro = start === 0 ? overview(doc, total, Math.floor(budget * LIMITS.overviewShare)) : [];
   const avail = budget - (LIMITS.firstLine + 1) - cost(intro) - LIMITS.tail;

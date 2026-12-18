@@ -70,8 +70,8 @@ describe("items (ADR-0007: 500 characters, locations go first)", () => {
   });
   test("then the middle of the label is cut", () => {
     const line = renderItem({ label: `${"a".repeat(300)} -> ${"b".repeat(300)}`, locations: ["F.java:1"] });
+    assert.equal(line, `- ${"a".repeat(246)}…${"b".repeat(246)} (+1)`);
     assert.equal(line.length, LIMITS.item);
-    assert.ok(line.startsWith("- aaa") && line.endsWith("bbb (+1)") && line.includes("…"));
   });
 });
 
@@ -182,7 +182,7 @@ describe("layout", () => {
     const d = doc([[400], [1]], {}, (id) => `${id} ${"x".repeat(40)}`);
     const groups = d.groups.map((g, i) => (i === 0 ? { ...g, narrow: `rule="${"r".repeat(700)}"` } : g));
     const omission = renderDocument({ ...d, groups }, 5_000).text.split("\n").find((l) => l.startsWith("Omitted:"))!;
-    assert.equal(omission, `Omitted: group0 has ${omission.match(/has (\d+)/)![1]} more items. 1 more groups: group1.`);
+    assert.equal(omission, `Omitted: group0 has ${omission.match(/has (\d+)/)![1]} more items. 1 more group: group1.`);
   });
 });
 
@@ -193,6 +193,10 @@ describe("errors", () => {
       assert.equal(r.ok, false);
       assert.match(r.text, /^Error \(invalid-parameter\): budget must be/);
     }
+  });
+  test("narrowing parameters over 500 bytes are rejected by the renderer too", () => {
+    const r = renderDocument(doc([[1]], { params: JSON.stringify({ n: "x".repeat(500) }) }), 12_000);
+    assert.match(r.text, /^Error \(invalid-parameter\): the narrowing parameters are longer than 500 bytes/);
   });
   test("a cursor for different results is stale", () => {
     const d = doc([[300]], {}, (id) => `${id} ${"x".repeat(40)}`);
@@ -249,6 +253,15 @@ describe("dependency graph view", async () => {
         `- PaymentService -> OrderService [import,uses] x2 (${payment}/PaymentService.java:5, :8)`,
         "### -> com.shop.common (1 type edge)",
         `- PaymentService -> Money [import,uses] x3 (${payment}/PaymentService.java:3, :10, :12)`,
+        "",
+        "## com.shop.common: 1 type, 0 out, 2 in, 0 external",
+        "### no outgoing dependencies; used by",
+        "- <- com.shop.order (1 type edge)",
+        "- <- com.shop.payment (1 type edge)",
+        "",
+        "## com.shop.inventory: 3 types, 0 out, 0 in, 0 external",
+        "### no dependencies on other packages",
+        "- (none)",
       ].join("\n"),
     );
   });
@@ -264,11 +277,30 @@ describe("dependency graph view", async () => {
     assert.deepEqual(deps.split("\n").filter((l) => l.startsWith("## ")), ["## com.shop.payment: 1 type, 3 out, 1 in, 0 external"]);
   });
 
+  test("a package others only depend on is still shown, and an unknown name is reported", () => {
+    const r = renderDependencyGraph(g, { query: { namespaces: ["com.shop.common", "com.shop.nope"] } }).text.split("\n");
+    assert.match(r[0]!, / Scope: namespaces=\["com\.shop\.common","com\.shop\.nope"\] \(no such source namespace: com\.shop\.nope\)\.$/);
+    assert.deepEqual(r.slice(1), [
+      "",
+      "## com.shop.common: 1 type, 0 out, 2 in, 0 external",
+      "### no outgoing dependencies; used by",
+      "- <- com.shop.order (1 type edge)",
+      "- <- com.shop.payment (1 type edge)",
+    ]);
+  });
+
+  test("the first line says when the analysis is incomplete", async () => {
+    const broken = await analyzeJavaProject(fixture("broken"));
+    assert.match(renderDependencyGraph(broken).text.split("\n")[0]!, / type cycles\. Incomplete: 2 files with syntax errors\.$/);
+  });
+
   test("invalid parameters are errors with the next action", () => {
     const r = renderDependencyGraph(g, { query: { section: "everything" as never } });
     assert.equal(r.ok, false);
     assert.match(r.text, /^Error \(invalid-parameter\): section must be one of all, cycles, dependencies/);
     assert.equal(renderDependencyGraph(g, { cursor: "nope!" }).ok, false);
+    const foreign = encodeCursor({ position: 1, fingerprint: FP, params: "{}" });
+    assert.match(renderDependencyGraph(g, { cursor: foreign }).text, /^Error \(invalid-parameter\): cursor is not a cursor this tool issued/);
   });
 });
 
@@ -303,7 +335,35 @@ describe("dependency graph view: ordering and pages", () => {
       "### -> p0 (1 type edge)",
       "## p0: 2 types, 1 out, 1 in, 0 external",
       "### -> p2 (1 type edge)",
+      "## p3: 1 type, 0 out, 2 in, 0 external",
+      "### no outgoing dependencies; used by",
+      "## p1: 3 types, 0 out, 0 in, 0 external",
+      "### no dependencies on other packages",
     ]);
+  });
+
+  test("unresolved share and diagnostics: counts summed per code, codes in fixed order, three examples", () => {
+    const d = new GraphBuilder();
+    d.addNode({ id: "a.A", name: "A", namespace: "a", origin: "source" });
+    const diagnostics = [
+      { code: "unresolved" as const, file: "b/B.java", line: 2, message: "", name: "Ghost", count: 3 },
+      // The syntax error sorts last by file, so only the code order puts it first among the examples.
+      { code: "syntax-error" as const, file: "z/Z.java", line: 5, message: "", count: 1 },
+      { code: "ambiguous" as const, file: "a/A.java", line: 9, message: "", name: "Shared", count: 2 },
+      { code: "unresolved" as const, file: "c/C.java", line: 1, message: "", name: "Nope", count: 1 },
+      { code: "external-candidate" as const, file: "c/C.java", line: 4, message: "", name: "Maybe", count: 1 },
+    ];
+    const stats = { ...empty, total: 200, unresolved: 3, ambiguous: 1 };
+    const lines = renderDependencyGraph(d.build(diagnostics, 3, 1, stats)).text.split("\n");
+    assert.match(lines[0]!, / Incomplete: 1 file with syntax errors, 2\.0% of references unresolved\.$/);
+    assert.deepEqual(lines.slice(-4), [
+      "Diagnostics: 1 syntax-error, 2 ambiguous, 4 unresolved, 1 external-candidate.",
+      "- z/Z.java:5 syntax-error",
+      "- a/A.java:9 ambiguous Shared",
+      "- b/B.java:2 unresolved Ghost",
+    ]);
+    const tiny = renderDependencyGraph(d.build([], 1, 0, { ...empty, total: 2_000, unresolved: 1 })).text.split("\n")[0]!;
+    assert.match(tiny, / Incomplete: <0\.1% of references unresolved\.$/);
   });
 
   test("a cursor carries the narrowing; repeating it is fine, changing it is an error", () => {
@@ -322,7 +382,7 @@ describe("dependency graph view: ordering and pages", () => {
     const repeated = renderDependencyGraph(huge, { cursor, query, budget: 8_000 });
     assert.equal(omitted.ok, true);
     assert.equal(repeated.ok, true);
-    assert.match(omitted.text.split("\n")[0]!, /Showing items \d+-\d+ of 400\. Scope: section="dependencies"\.$/);
+    assert.match(omitted.text.split("\n")[0]!, /Showing items \d+-\d+ of 401\. Scope: section="dependencies"\.$/);
     const changed = renderDependencyGraph(huge, { cursor, query: { section: "all" }, budget: 5_000 });
     assert.equal(changed.ok, false);
     assert.match(changed.text, /^Error \(invalid-parameter\): the narrowing parameters differ/);
