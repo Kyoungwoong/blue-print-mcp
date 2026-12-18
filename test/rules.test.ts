@@ -550,6 +550,29 @@ describe("rule engine semantics (ADR-0003, ADR-0009)", () => {
     ]);
   });
 
+  test("what each cycle spans: its packages, and the source types on its edges", () => {
+    // o.y.Y and o.Z are in module o but on no edge; p.E only depends inside its own package.
+    const g = graph(
+      ["o.A", "o.sub.B", "o.y.Y", "o.Z", "p.C", "p.E", "q.D"],
+      [["o.A", "o.sub.B"], ["o.sub.B", "o.A"], ["o.sub.B", "p.C"], ["p.C", "q.D"], ["q.D", "o.A"], ["p.E", "p.C"]],
+    );
+    const b = load(
+      yaml(
+        "version: 1",
+        "modules:",
+        "  o: { packages: ['o..'] }",
+        "  p: { packages: ['p..'] }",
+        "  q: { packages: ['q..'] }",
+        "rules:",
+        "  - { id: cc, type: no-cycles, level: class }",
+        "  - { id: pc, type: no-cycles, level: package }",
+        "  - { id: mc, type: no-cycles, level: module }",
+      ),
+    );
+    const spans = report(g, b).violations.flatMap((v) => (v.kind === "cycle" ? [`${v.rule} ${v.namespaces.join(",")} ${v.sourceTypes}`] : []));
+    assert.deepEqual(spans, ["cc o,o.sub,p,q 4", "pc o,o.sub,p,q 4", "mc o,o.sub,o.y,p,q 4"]);
+  });
+
   test("ignore: edges by from/to packages, cycles only when every member is inside from, stale entries listed", () => {
     const g = graph(["a.X", "a.legacy.L", "b.Y", "c.U"], [["a.X", "b.Y"], ["a.legacy.L", "b.Y"], ["b.Y", "a.X"]]);
     const b = load(

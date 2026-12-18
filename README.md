@@ -2,7 +2,7 @@
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
-**상태:** Phase 2 진행 중 (최소 MCP 서버). Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, 첫 MCP 도구 `get_dependency_graph`를 stdio 서버로 제공합니다.
+**상태:** Phase 2 진행 중 (최소 MCP 서버). Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`와 `detect_architecture_violation`을 stdio 서버로 제공합니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
 
 ---
 
@@ -69,7 +69,7 @@ npm install && npm run build
 | Tool | 기능 | 우선순위 |
 |---|---|---|
 | `get_dependency_graph` | 패키지·클래스 의존관계 조회 | Phase 2 (제공 중) |
-| `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 |
+| `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 (제공 중) |
 | `analyze_change_impact` | Git diff 기반 변경 영향 범위 분석 | Phase 3 |
 | `compare_architecture` | 이전 스냅샷과 현재 구조 비교 | Phase 4 |
 | `analyze_architecture` | 위 결과를 묶은 프로젝트 아키텍처 요약 | Phase 4 |

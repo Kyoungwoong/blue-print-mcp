@@ -18,8 +18,8 @@ export { stronglyConnectedComponents } from "./core/scc.ts";
 export { analyzeJavaSources } from "./lang/java/analyze.ts";
 export type { SourceFile } from "./lang/java/analyze.ts";
 export { JAVA_LANG_BASELINE } from "./lang/java/java-lang.ts";
-export { analyzeJavaProject, collectJavaSources, DEFAULT_BUILD_OUTPUT_DIRS, DEFAULT_EXCLUDED_DIRS } from "./project.ts";
-export type { CollectOptions } from "./project.ts";
+export { analyzeJavaProject, analyzeProject, BLUEPRINT_FILE, collectJavaSources, DEFAULT_BUILD_OUTPUT_DIRS, DEFAULT_EXCLUDED_DIRS, listJavaFiles } from "./project.ts";
+export type { CollectOptions, ProjectAnalysis } from "./project.ts";
 export { canonicalParams, decodeCursor, encodeCursor, MAX_PARAMS_BYTES } from "./core/output/cursor.ts";
 export type { CursorState } from "./core/output/cursor.ts";
 export {
@@ -42,6 +42,9 @@ export type {
   OutputSummary,
 } from "./core/output/render.ts";
 export { renderDependencyGraph } from "./core/output/graph-view.ts";
+export { EXAMPLE_BLUEPRINT, renderBlueprintProblems, renderMissingBlueprint, renderViolations } from "./core/output/violation-view.ts";
+export type { SeverityFilter, ViolationOutputOptions, ViolationQuery } from "./core/output/violation-view.ts";
+export { scopeFiles } from "./core/rules/scope.ts";
 export { DEFAULT_SOURCE_ROOTS, parseBlueprint, UNASSIGNED_RULE } from "./core/rules/config.ts";
 export type {
   Blueprint,
