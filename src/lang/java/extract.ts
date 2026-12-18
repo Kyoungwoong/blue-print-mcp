@@ -37,6 +37,17 @@ const SCOPE_BOUNDARIES = new Set([
   ...DECLARATION_TYPES,
 ]);
 const STARTS_UPPERCASE = /^\p{Lu}/u;
+// Nodes whose direct children may declare member types (bodies) or local types (blocks):
+// such a type is visible by simple name inside that node only.
+const TYPE_SCOPES = new Set([
+  "class_body",
+  "interface_body",
+  "enum_body_declarations",
+  "annotation_type_body",
+  "block",
+  "constructor_body",
+  "switch_block_statement_group",
+]);
 // Declarations whose `type_parameters` field introduces names (<T>) for everything inside them.
 const GENERIC_DECLARATIONS = new Set([
   "class_declaration",
@@ -65,6 +76,11 @@ export interface JavaTypeReference {
    * resolves and is never reported as unresolved.
    */
   weak: boolean;
+  /**
+   * The first segment names a type declared around the reference (a member type of an enclosing
+   * body, or a local class of an enclosing block): it stays inside the top-level type.
+   */
+  enclosed: boolean;
 }
 
 export interface JavaTopLevelType {
@@ -133,6 +149,24 @@ function isTypeParameter(node: Node, name: string): boolean {
   return false;
 }
 
+/** True if a body or block around the reference declares a type called `name` among its direct children. */
+function isEnclosedType(node: Node, name: string): boolean {
+  const declares = (scope: Node) =>
+    scope.namedChildren.some((c) => c.type in TYPE_DECLARATIONS && c.childForFieldName("name")?.text === name);
+  for (let from = node, p = node.parent; p; from = p, p = p.parent) {
+    if (TYPE_SCOPES.has(p.type) && declares(p)) return true;
+    // a record's member types are also in scope in its header (JLS 6.3), not in its other clauses
+    if (p.type === "record_declaration") {
+      const header = p.childForFieldName("parameters");
+      const body = p.childForFieldName("body");
+      if (header && body && from.equals(header) && declares(body)) return true;
+    }
+    // an enum's member types sit in enum_body_declarations, which an enum constant's body is outside of
+    if (p.type === "enum_body" && p.namedChildren.some((c) => c.type === "enum_body_declarations" && declares(c))) return true;
+  }
+  return false;
+}
+
 /** The part of a scoped/generic type that another walk step will already report. */
 function isInnerPartOfType(node: Node): boolean {
   const parent = node.parent;
@@ -149,19 +183,21 @@ function toReference(node: Node): JavaTypeReference | null {
       const name = typeName(node);
       if (!name || name === "var") return null;
       if (!name.includes(".") && isTypeParameter(node, name)) return null;
-      return { name, line: line(node), kind: referenceKind(node), weak: false };
+      return { name, line: line(node), kind: referenceKind(node), weak: false, enclosed: isEnclosedType(node, name.split(".")[0]!) };
     }
     case "marker_annotation":
     case "annotation": {
       const name = node.childForFieldName("name");
-      return name ? { name: compact(name.text), line: line(node), kind: "annotation", weak: false } : null;
+      if (!name) return null;
+      const text = compact(name.text);
+      return { name: text, line: line(node), kind: "annotation", weak: false, enclosed: isEnclosedType(node, text.split(".")[0]!) };
     }
     case "method_invocation":
     case "field_access":
     case "method_reference": {
       const target = node.type === "method_reference" ? node.namedChildren[0] : node.childForFieldName("object");
       if (target?.type !== "identifier" || !STARTS_UPPERCASE.test(target.text)) return null;
-      return { name: target.text, line: line(target), kind: "uses", weak: true };
+      return { name: target.text, line: line(target), kind: "uses", weak: true, enclosed: isEnclosedType(node, target.text) };
     }
     default:
       return null;
