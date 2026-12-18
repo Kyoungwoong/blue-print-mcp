@@ -3,9 +3,13 @@
 //   2. single-type imports (and single static imports)
 //   3. the same package
 //   4. on-demand (wildcard) imports and java.lang, at equal priority
-// Known limits: member types inherited from a supertype are invisible to a syntax tree and may
-// resolve to a same-named type of the same package; external wildcard imports can only yield an
-// "external-candidate" diagnostic.
+// Type parameters (<T>) are dropped during extraction, within the declaration that declares them.
+// Known limits:
+//   - member types inherited from a supertype are invisible to a syntax tree and may resolve to a
+//     same-named type of the same package
+//   - external wildcard imports can only yield an "external-candidate" diagnostic
+//   - fully qualified names inside expressions (`com.x.Util.call()`) are not followed; in type
+//     positions (`com.x.Order o`) they are
 import {
   GraphBuilder,
   type DependencyGraph,
@@ -28,8 +32,7 @@ type Resolution =
   | { status: "resolved"; id: string }
   | { status: "ambiguous"; candidates: string[] }
   | { status: "external-candidate" }
-  | { status: "unresolved" }
-  | { status: "ignored" };
+  | { status: "unresolved" };
 
 interface SourceIndex {
   /** Top-level source type id -> simple names of the types nested in it. */
@@ -39,8 +42,8 @@ interface SourceIndex {
 
 interface FileScope {
   pkg: string;
+  /** Types visible by simple name from the current top-level type: the file's top-level types and its own nested ones. */
   declared: Map<string, string>;
-  typeParameters: Set<string>;
   /** Simple name -> dotted import, for single-type and single static imports. */
   single: Map<string, string>;
   wildcards: JavaImport[];
@@ -69,7 +72,6 @@ function resolveQualified(name: string, index: SourceIndex): Resolution {
 function resolveName(name: string, scope: FileScope, index: SourceIndex): Resolution {
   const parts = name.split(".");
   const first = parts[0]!;
-  if (parts.length === 1 && scope.typeParameters.has(first)) return { status: "ignored" };
 
   const owner = scope.declared.get(first);
   if (owner) return { status: "resolved", id: qualify(scope.pkg, owner) };
@@ -159,9 +161,7 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
         diagnostics.add("duplicate-type", path, type.line, `Type ${id} is also declared in ${first}; this declaration is ignored.`, id);
         continue;
       }
-      const nested = new Set<string>();
-      for (const [simple, top] of facts.declaredTypes) if (top === type.name && simple !== type.name) nested.add(simple);
-      index.types.set(id, nested);
+      index.types.set(id, type.nestedTypes);
       owned.add(`${path}\u0000${type.name}`);
       builder.addNode({ id, name: type.name, namespace: facts.packageName, origin: "source", kind: type.kind, file: path, line: type.line });
     }
@@ -175,7 +175,6 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
     builder.addNode({ id, name: lastSegment(id), namespace: dot < 0 ? "" : id.slice(0, dot), origin: "external" });
   };
   const record = (resolution: Resolution, path: string, line: number, name: string, weak: boolean): string | null => {
-    if (resolution.status === "ignored") return null;
     if (weak) {
       if (resolution.status !== "resolved") return null;
     } else {
@@ -208,13 +207,7 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
   for (const { path, facts } of parsed) {
     const types = facts.types.filter((t) => owned.has(`${path}\u0000${t.name}`));
     if (types.length === 0) continue;
-    const scope: FileScope = {
-      pkg: facts.packageName,
-      declared: facts.declaredTypes,
-      typeParameters: facts.typeParameters,
-      single: new Map(),
-      wildcards: [],
-    };
+    const scope: FileScope = { pkg: facts.packageName, declared: new Map(), single: new Map(), wildcards: [] };
     for (const imp of facts.imports) {
       if (imp.isWildcard) scope.wildcards.push(imp);
       else scope.single.set(lastSegment(imp.name), imp.name);
@@ -234,6 +227,8 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
 
     for (const type of types) {
       const from = qualify(facts.packageName, type.name);
+      scope.declared = new Map(facts.types.map((t) => [t.name, t.name]));
+      for (const nested of type.nestedTypes) if (!scope.declared.has(nested)) scope.declared.set(nested, type.name);
       for (const ref of type.references) {
         addEdges(record(resolveName(ref.name, scope, index), path, ref.line, ref.name, ref.weak), [from], ref.kind, ref.line);
       }

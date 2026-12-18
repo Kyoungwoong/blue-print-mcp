@@ -37,6 +37,14 @@ const SCOPE_BOUNDARIES = new Set([
   ...DECLARATION_TYPES,
 ]);
 const STARTS_UPPERCASE = /^\p{Lu}/u;
+// Declarations whose `type_parameters` field introduces names (<T>) for everything inside them.
+const GENERIC_DECLARATIONS = new Set([
+  "class_declaration",
+  "interface_declaration",
+  "record_declaration",
+  "method_declaration",
+  "constructor_declaration",
+]);
 
 export interface JavaImport {
   /** Dotted name without "static" and ".*": "java.util.List", "com.x.Util.method". */
@@ -63,6 +71,8 @@ export interface JavaTopLevelType {
   name: string;
   kind: string;
   line: number;
+  /** Simple names of the types declared inside this one (nested and local): visible only here. */
+  nestedTypes: Set<string>;
   /** References made anywhere inside the type, nested types included (ADR-0006). */
   references: JavaTypeReference[];
 }
@@ -71,10 +81,6 @@ export interface JavaFileFacts {
   packageName: string;
   imports: JavaImport[];
   types: JavaTopLevelType[];
-  /** Simple name of every type declared in the file (nested and local too) -> its top-level type. */
-  declaredTypes: Map<string, string>;
-  /** Names of type parameters declared anywhere in the file (`<T>`): never references to other files. */
-  typeParameters: Set<string>;
   hasError: boolean;
   /** First line with a syntax error, if any. */
   errorLine?: number;
@@ -116,6 +122,18 @@ function referenceKind(node: Node): EdgeKind {
 }
 
 /** The part of a scoped/generic type that another walk step will already report. */
+/** True if an enclosing class, interface, record, method or constructor declares `<name>`. */
+function isTypeParameter(node: Node, name: string): boolean {
+  for (let p = node.parent; p; p = p.parent) {
+    if (!GENERIC_DECLARATIONS.has(p.type)) continue;
+    const params = p.childForFieldName("type_parameters");
+    if (params?.namedChildren.some((tp) => tp.type === "type_parameter" && firstNamed(tp, ["type_identifier"])?.text === name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isInnerPartOfType(node: Node): boolean {
   const parent = node.parent;
   if (!parent) return false;
@@ -130,6 +148,7 @@ function toReference(node: Node): JavaTypeReference | null {
       if (isInnerPartOfType(node) || node.parent?.type === "type_parameter") return null;
       const name = typeName(node);
       if (!name || name === "var") return null;
+      if (!name.includes(".") && isTypeParameter(node, name)) return null;
       return { name, line: line(node), kind: referenceKind(node), weak: false };
     }
     case "marker_annotation":
@@ -178,38 +197,29 @@ export function extractFacts(root: Node): JavaFileFacts {
     });
   }
 
-  const declaredTypes = new Map<string, string>();
   const types: JavaTopLevelType[] = [];
   for (const decl of root.descendantsOfType(DECLARATION_TYPES)) {
     if (hasDeclarationAncestor(decl)) continue;
     const nameNode = decl.childForFieldName("name");
     if (!nameNode) continue;
     const name = nameNode.text;
+    const nestedTypes = new Set<string>();
     for (const inner of decl.descendantsOfType(DECLARATION_TYPES)) {
       const innerName = inner.childForFieldName("name")?.text;
-      if (innerName && !declaredTypes.has(innerName)) declaredTypes.set(innerName, name);
+      if (inner !== decl && innerName && innerName !== name) nestedTypes.add(innerName);
     }
-    declaredTypes.set(name, name);
     const references: JavaTypeReference[] = [];
     for (const node of decl.descendantsOfType(REFERENCE_NODES)) {
       const ref = toReference(node);
       if (ref) references.push(ref);
     }
-    types.push({ name, kind: TYPE_DECLARATIONS[decl.type]!, line: line(nameNode), references });
-  }
-
-  const typeParameters = new Set<string>();
-  for (const param of root.descendantsOfType("type_parameter")) {
-    const name = firstNamed(param, ["type_identifier"]);
-    if (name) typeParameters.add(name.text);
+    types.push({ name, kind: TYPE_DECLARATIONS[decl.type]!, line: line(nameNode), nestedTypes, references });
   }
 
   const facts: JavaFileFacts = {
     packageName: pkgName ? compact(pkgName.text) : "",
     imports,
     types,
-    declaredTypes,
-    typeParameters,
     hasError: root.hasError,
   };
   if (root.hasError) {

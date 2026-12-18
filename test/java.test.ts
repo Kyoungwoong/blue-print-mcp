@@ -161,7 +161,56 @@ describe("fixture: broken (a file left half-edited)", async () => {
   });
 });
 
+describe("scopes inside one file", () => {
+  test("a nested type is visible only inside its own top-level type", async () => {
+    const content = "package p;\nclass A { static class Inner {} }\nclass B { Inner x; }";
+    const g = await analyzeJavaSources([{ path: "p/A.java", content }]);
+    assert.deepEqual(edgesFrom(g, "p.B"), []);
+    assert.deepEqual(diagnostics(g), ["unresolved p/A.java:3 Inner"]);
+  });
+
+  test("a type parameter hides a type only inside the declaration that declares it", async () => {
+    const files = [
+      { path: "p/Order.java", content: "package p;\npublic class Order {}" },
+      { path: "p/Svc.java", content: "package p;\nclass Svc {\n  <Order> void generic(Order o) {}\n  void real(Order o) {}\n}" },
+      { path: "p/Box.java", content: "package p;\nclass Box<Order> { Order item; }" },
+    ];
+    const g = await analyzeJavaSources(files);
+    const edge = g.edges.find((e) => e.from === "p.Svc" && e.to === "p.Order");
+    assert.deepEqual(edge?.locations.map((l) => l.line), [4]);
+    assert.deepEqual(edgesFrom(g, "p.Box"), []);
+  });
+});
+
 describe("project loader", () => {
+  test("a package named like a build directory is still analyzed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "bpm-"));
+    const put = (path: string, content: string) => {
+      mkdirSync(join(root, path, ".."), { recursive: true });
+      writeFileSync(join(root, path), content);
+    };
+    try {
+      put("pom.xml", "<project/>");
+      put("target/generated-sources/Gen.java", "package gen;\nclass Gen {}");
+      put("build/Old.java", "package old;\nclass Old {}");
+      put("module-a/build.gradle", "");
+      put("module-a/build/generated/G2.java", "package gen2;\nclass G2 {}");
+      put("src/main/java/com/acme/port/out/LoadOrderPort.java", "package com.acme.port.out;\npublic interface LoadOrderPort {}");
+      put("src/main/java/com/acme/adapter/out/Persistence.java", "package com.acme.adapter.out;\nclass Persistence {}");
+      put("src/main/java/com/acme/target/Target.java", "package com.acme.target;\nclass Target {}");
+      put("src/main/java/com/acme/bin/Bin.java", "package com.acme.bin;\nclass Bin {}");
+      assert.deepEqual(collectJavaSources(root).map((s) => s.path), [
+        "src/main/java/com/acme/adapter/out/Persistence.java",
+        "src/main/java/com/acme/bin/Bin.java",
+        "src/main/java/com/acme/port/out/LoadOrderPort.java",
+        "src/main/java/com/acme/target/Target.java",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+
   test("reads only .java files and uses /-separated relative paths", async () => {
     const g = await analyzeJavaProject(fixture("broken"));
     assert.deepEqual(g.nodes.filter((n) => n.origin === "source").map((n) => n.file), [

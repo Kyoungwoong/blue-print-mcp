@@ -18,5 +18,5 @@ export { stronglyConnectedComponents } from "./core/scc.ts";
 export { analyzeJavaSources } from "./lang/java/analyze.ts";
 export type { SourceFile } from "./lang/java/analyze.ts";
 export { JAVA_LANG_BASELINE } from "./lang/java/java-lang.ts";
-export { analyzeJavaProject, collectJavaSources, DEFAULT_EXCLUDED_DIRS } from "./project.ts";
+export { analyzeJavaProject, collectJavaSources, DEFAULT_BUILD_OUTPUT_DIRS, DEFAULT_EXCLUDED_DIRS } from "./project.ts";
 export type { CollectOptions } from "./project.ts";

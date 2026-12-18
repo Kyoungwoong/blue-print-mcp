@@ -10,7 +10,12 @@ const GRAMMAR = new URL("../../../grammars/tree-sitter-java.wasm", import.meta.u
 let language: Promise<Language> | undefined;
 
 function loadLanguage(): Promise<Language> {
-  language ??= Parser.init().then(() => Language.load(readFileSync(GRAMMAR)));
+  language ??= Parser.init()
+    .then(() => Language.load(readFileSync(GRAMMAR)))
+    .catch((error: unknown) => {
+      language = undefined; // let the next call try again instead of caching the failure
+      throw error;
+    });
   return language;
 }
 

@@ -85,8 +85,9 @@ if (dir) {
       jpParse(src);
     } catch (e) {
       const t = native.parse(src, undefined, { bufferSize: src.length * 2 + 32768 });
-      const m = e.message.match(/line: (\d+)/i) || e.message.match(/(\d+):(\d+)/);
-      console.log(`--- java-parser rejected a file (tree-sitter err=${hasErr(t.rootNode)}): ${e.message.split("\n")[0].slice(0, 160)}`);
+      // Line and column only: the message itself can quote identifiers from private code (ADR-0005).
+      const at = e.message.match(/line: (\d+|NaN), column: (\d+|NaN)/);
+      console.log(`--- java-parser rejected a file (tree-sitter err=${hasErr(t.rootNode)}) at line ${at?.[1] ?? "?"}, column ${at?.[2] ?? "?"}`);
     }
   }
 }
