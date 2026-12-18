@@ -26,6 +26,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 - `src/core/`: 언어 중립 그래프 모델(ADR-0006), Tarjan SCC, 순환·패키지 뷰. Java를 모른다.
 - `src/core/output/`: LLM용 출력 계층(ADR-0007). `render.ts`가 묶음 문서를 예산 안에 배치하고(개요·생략 안내·진단 요약·커서), `graph-view.ts` 같은 뷰가 분석 결과를 묶음 문서로 바꾼다. MCP 타입을 쓰지 않고 `{ ok, text }`를 낸다.
+- `src/core/rules/`: 규칙 엔진(ADR-0003, ADR-0009). `config.ts`가 `blueprint.yml`을 `yaml`로 읽어 줄·키 경로가 붙은 문제를 모두 모으고, `pattern.ts`가 패키지·이름·경로 패턴을, `engine.ts`가 그래프 위에서 4종 규칙·unassigned·ignore를 판정해 정렬된 데이터를 낸다. 레이어의 `annotations`는 노드의 `markers`(타입 선언 자체의 어노테이션)와 비교한다.
 - `src/lang/java/`: Java 어댑터. web-tree-sitter 파싱(`parser.ts`, 트리는 이 파일 밖으로 나가지 않음), 사실 추출(`extract.ts`), 이름 해석과 그래프 생성(`analyze.ts`).
 - `src/project.ts`: 디렉터리에서 `.java`만 모아 분석. `src/index.ts`: 공개 API.
 - `src/mcp/`: MCP 어댑터(ADR-0008). `server.ts`가 도구를 등록하고 출력 계층의 `{ ok, text }`를 MCP 결과로 바꾸며, `main.ts`가 시작 인자로 받은 루트 하나를 stdio로 서비스한다. MCP SDK와 zod는 이 디렉터리에서만 쓴다(`test/mcp.test.ts`가 의존 방향을 검사).

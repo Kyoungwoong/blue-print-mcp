@@ -1,0 +1,65 @@
+# Rules for the fixture; every violation in the sources is planted on purpose.
+version: 1
+
+project:
+  sourceRoots: [src/main/java]
+  basePackage: com.shop
+
+layers:
+  presentation:
+    packages: ["..controller.."]
+    annotations: [RestController]
+  application:
+    packages: ["..service..", "..api.."]
+    annotations: [Service]
+  domain:
+    packages: ["..domain.."]
+  infrastructure:
+    packages: ["..repository..", "..internal.."]
+
+modules:
+  order: { packages: ["com.shop.order.."] }
+  member: { packages: ["com.shop.member.."] }
+  payment: { packages: ["com.shop.payment.."] }
+
+unassigned:
+  severity: warning
+
+rules:
+  - id: layer-direction
+    type: layers
+    allow:
+      presentation: [application]
+      application: [domain, infrastructure]
+      infrastructure: [domain]
+      domain: []
+    reason: Controllers reach business logic only through services.
+
+  - id: no-package-cycles
+    type: no-cycles
+    level: package
+    reason: Package cycles block module separation.
+
+  - id: pure-domain
+    type: forbidden
+    from: { layer: domain }
+    to: { packages: ["jakarta.persistence.."] }
+    severity: warning
+    reason: The domain model stays framework-free.
+
+  - id: module-boundary
+    type: modules
+    allow:
+      order: [member, payment]
+      payment: [member]
+      member: []
+    expose: ["..api.."]
+    reason: Other modules use a module only through its api package.
+
+ignore:
+  - rule: layer-direction
+    from: "com.shop.order.legacy.."
+    reason: Legacy controller, scheduled for removal.
+  - rule: pure-domain
+    from: "com.shop.gone.."
+    reason: Package removed long ago.

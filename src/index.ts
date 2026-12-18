@@ -42,4 +42,36 @@ export type {
   OutputSummary,
 } from "./core/output/render.ts";
 export { renderDependencyGraph } from "./core/output/graph-view.ts";
+export { DEFAULT_SOURCE_ROOTS, parseBlueprint, UNASSIGNED_RULE } from "./core/rules/config.ts";
+export type {
+  Blueprint,
+  BlueprintResult,
+  ConfigProblem,
+  CycleLevel,
+  Endpoint,
+  ForbiddenRule,
+  IgnoreEntry,
+  LayersRule,
+  ModulesRule,
+  NamedSelector,
+  NoCyclesRule,
+  Rule,
+  Selector,
+  Severity,
+} from "./core/rules/config.ts";
+export { checkRules } from "./core/rules/engine.ts";
+export type {
+  Axis,
+  AxisCoverage,
+  CycleEdge,
+  CycleViolation,
+  DependencyViolation,
+  ReportedSeverity,
+  RuleCheck,
+  RuleReport,
+  RuleSummary,
+  UnassignedViolation,
+  Violation,
+} from "./core/rules/engine.ts";
+export { nameMatcher, namespaceMatcher, namespacePatternError, pathMatcher, pathPatternError } from "./core/rules/pattern.ts";
 export type { GraphOutputOptions, GraphQuery, GraphSection } from "./core/output/graph-view.ts";
