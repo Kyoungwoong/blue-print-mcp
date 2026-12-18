@@ -258,14 +258,25 @@ describe("blueprint.yml loading (ADR-0009)", () => {
             "layers:",
             "  'web ui': { packages: ['a..'] }",
             "  core: { packages: [] }",
+            "  svc: ['a..']",
             "rules:",
-            "  - { id: d, type: layers, allow: { 'web ui': [core] } }",
-            "  - { id: f, type: forbidden, from: { layer: core }, to: { packages: ['x..'] } }",
+            "  - { id: d, type: layers, allow: { 'web ui': [core, svc] } }",
+            "  - { id: f, type: forbidden, from: { layer: core }, to: { layer: svc } }",
           ),
         ),
       ),
-      ["3 layers.web ui: names must not contain whitespace.", "4 layers.core: needs at least one of packages, annotations, classNames with a value."],
+      [
+        "3 layers.web ui: names must not contain whitespace.",
+        "4 layers.core: needs at least one of packages, annotations, classNames with a value.",
+        "5 layers.svc: must be a mapping (key: value).",
+      ],
     );
+    // An empty name is rejected, yet the section still declared a layer.
+    assert.deepEqual(problems(parseBlueprint(yaml("version: 1", "layers:", "  '': { packages: ['a..'] }", "  core: { packages: ['c..'] }", "rules:", "  - { id: l, type: layers, allow: { core: [x] } }"))), [
+      "3 layers: names must not be empty.",
+      '6 rules[0].allow.core[0]: "x" is not a declared layer (declared: core).',
+    ]);
+    assert.deepEqual(problems(parseBlueprint(yaml("version: 1", "layers:", "  '': { packages: ['a..'] }", "rules:", "  - { id: l, type: layers, allow: {} }"))), ["3 layers: names must not be empty."]);
     // Layers alone are something to check; a rejected one is not "nothing declared".
     assert.deepEqual(problems(parseBlueprint(yaml("version: 1", "layers:", "  'web ui': { packages: ['a..'] }"))), ["3 layers.web ui: names must not contain whitespace."]);
   });
@@ -286,6 +297,7 @@ describe("blueprint.yml loading (ADR-0009)", () => {
             "  - { rule: d, from: 'a...', to: '..', reason: r }",
             "  - { rule: c, from: '..', reason: r }",
             "  - { rule: unassigned-class, from: '..', reason: r }",
+            "  - { rule: c, to: '..', reason: r }",
           ),
         ),
       ),
@@ -294,6 +306,7 @@ describe("blueprint.yml loading (ADR-0009)", () => {
         '9 ignore[1].from: "a..." has an empty segment (use ".." for any segments, "." between names).',
         "10 ignore[2]: matches everything the rule reports; narrow from to the packages the exception is for.",
         "11 ignore[3]: matches everything the rule reports; narrow from to the packages the exception is for.",
+        "12 ignore[4].to: cannot be used here: a cycle has no target; match it with from only.",
       ],
     );
   });
