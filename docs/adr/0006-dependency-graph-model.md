@@ -63,6 +63,8 @@ Phase 1 엔진의 출력은 의존성 그래프다. 이 그래프 위에서 순�
 
 **b를 고른다.** 진단에는 이유를 붙인다: `unresolved`(근거 없음), `ambiguous`(후보 둘 이상), `external-candidate`(분석 대상 밖 와일드카드로만 설명됨). 같은 진단 목록에 참조 밖의 문제도 담는다: `syntax-error`(문법 오류가 있는 파일, 분석은 계속함), `duplicate-type`(같은 id의 타입이 두 파일에 있음).
 
+**예외: 약한 참조.** 어댑터는 문법상 타입인지 확실하지 않은 이름도 참조 후보로 낼 수 있다. Java에서는 식 안의 대문자 식별자(`Status.PAID`, `Util.call()`, `Foo::bar`)가 그렇다. 이것은 타입일 때가 많지만 변수일 수도 있다. 이런 **약한 참조**는 해석되면 `uses` 간선이 된다. 해석되지 않으면 진단도 통계도 남기지 않고 버린다. 진단으로 남기면 변수 이름이 미해석 참조로 쏟아져 해석률 지표를 믿을 수 없게 되기 때문이다. 그래서 "해석하지 못한 참조는 모두 진단에 있다"는 약한 참조를 뺀 참조에 대해서만 성립한다.
+
 ## 결정 (Decision)
 
 ```ts
@@ -96,7 +98,8 @@ interface Diagnostic {
   file: string;
   line: number;             // 같은 (code, file, name)이 여러 번이면 첫 위치
   message: string;          // 사람이 읽는 설명 (영어)
-  name?: string;            // 문제가 된 이름, 소스에 쓰인 그대로
+  name?: string;            // unresolved·ambiguous·external-candidate: 소스에 쓰인 이름 그대로
+                            // duplicate-type: 겹친 타입의 id. syntax-error: 없음
   candidates?: string[];    // ambiguous일 때 후보
   count: number;            // 같은 (code, file, name)의 발생 횟수
 }
@@ -107,7 +110,7 @@ interface GraphStats {
   sourceTypes: number;
   externalTypes: number;
   edges: number;
-  references: {             // 해석해야 했던 참조. 식에서 추측한 약한 참조(ADR-0004)는 세지 않음
+  references: {             // 해석해야 했던 참조. 약한 참조(결정 4의 예외)는 세지 않음
     total: number;
     resolvedSource: number;
     resolvedExternal: number;
@@ -119,8 +122,11 @@ interface GraphStats {
 ```
 
 - 그래프는 **JSON으로 그대로 직렬화 가능**한 배열·객체만 쓰고, 정렬 순서를 고정한다. 결과가 결정적이어야 스냅샷 테스트와 버전 비교(Phase 4)를 할 수 있다.
+  - 노드: `id` 순
+  - 간선: (`from`, `to`) 순. `kinds`는 `import`, `inherits`, `annotation`, `uses` 순
+  - 진단: (`file`, `line`, `code`, `name`) 순
 - 순환 탐지는 source 노드에 대해 Tarjan SCC로 한다. 크기 2 이상인 SCC를 순환으로 보고, 설명용으로 SCC 안의 구체적인 순환 경로 하나를 함께 준다.
-- 패키지 단위 그래프는 노드를 `namespace`로 묶어 계산하는 파생 뷰다. 같은 함수로 패키지 단위 순환도 찾는다.
+- 패키지 단위 그래프는 노드를 `namespace`로 묶어 계산하는 파생 뷰다. 같은 함수로 패키지 단위 순환도 찾는다. 이 뷰는 source 노드만 묶고 외부 타입으로 가는 간선은 뺀다. 그래서 `forbidden` 규칙(ADR-0003)은 이 뷰가 아니라 타입 그래프에서 검사한다.
 
 ## 결과 (Consequences)
 
@@ -128,4 +134,4 @@ interface GraphStats {
 - 중첩 타입 사이의 의존과 순환은 보이지 않는다. 타입이 자기 멤버·지역 타입을 참조하면 자기 자신으로 해석되어 간선이 생기지 않는다. 필요해지면 노드에 `members`를 붙이는 식으로 확장한다(새 ADR).
 - `locations` 상한 때문에 "모든 참조 위치"는 그래프만으로 알 수 없다. 변경 영향 분석(Phase 3)에서 전체 위치가 필요하면 해당 파일만 다시 파싱한다.
 - 외부 노드의 namespace는 이름 모양으로 추정한다(대문자로 시작하는 첫 세그먼트를 타입으로 본다). 관례를 어긴 패키지명에서는 틀릴 수 있다.
-- 같은 id의 타입이 두 파일에 있으면(멀티 모듈, 생성 코드) 처음 것만 노드로 쓰고 `duplicate-type` 진단을 남긴다. 멀티 모듈 처리는 ADR-0003의 열린 항목과 함께 다룬다.
+- 같은 id의 타입이 두 파일에 있으면(멀티 모듈, 생성 코드) 처음 것만 노드로 쓰고, 나머지 선언마다 `duplicate-type` 진단을 남긴다. "처음"은 어댑터에 넘긴 파일 순서이고, 디렉터리에서 수집할 때는 상대 경로 순이다. 무시된 선언 안의 참조는 간선·통계·진단 어디에도 들어가지 않는다. 멀티 모듈 처리는 ADR-0003의 열린 항목과 함께 다룬다.
