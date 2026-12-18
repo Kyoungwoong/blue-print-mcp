@@ -19,7 +19,7 @@ import {
   type EdgeKind,
   type ReferenceStats,
 } from "../../core/graph.ts";
-import type { JavaFileFacts, JavaImport } from "./extract.ts";
+import type { JavaFileFacts, JavaImport, JavaTopLevelType } from "./extract.ts";
 import { JAVA_LANG_TYPES } from "./java-lang.ts";
 import { createJavaParser } from "./parser.ts";
 
@@ -152,7 +152,9 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
   // Pass 1: every top-level source type becomes a node.
   const builder = new GraphBuilder();
   const index: SourceIndex = { types: new Map(), packages: new Set() };
-  const owned = new Set<string>(); // `${path}\0${typeName}` of the types that won their id
+  // The declarations that won their id. Keyed by declaration, not by name: a file may declare
+  // the same top-level name twice, and only the first of those owns the node.
+  const owned = new Set<JavaTopLevelType>();
   for (const { path, facts } of parsed) {
     index.packages.add(facts.packageName);
     for (const type of facts.types) {
@@ -163,7 +165,7 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
         continue;
       }
       index.types.set(id, type.nestedTypes);
-      owned.add(`${path}\u0000${type.name}`);
+      owned.add(type);
       builder.addNode({ id, name: type.name, namespace: facts.packageName, origin: "source", kind: type.kind, file: path, line: type.line });
     }
   }
@@ -206,7 +208,7 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
   };
 
   for (const { path, facts } of parsed) {
-    const types = facts.types.filter((t) => owned.has(`${path}\u0000${t.name}`));
+    const types = facts.types.filter((t) => owned.has(t));
     if (types.length === 0) continue;
     const declared = new Map(facts.types.map((t) => [t.name, t.name]));
     const scope: FileScope = { pkg: facts.packageName, declared, single: new Map(), wildcards: [] };

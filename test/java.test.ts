@@ -162,6 +162,18 @@ describe("fixture: broken (a file left half-edited)", async () => {
 });
 
 describe("scopes inside one file", () => {
+  test("a second top-level type of the same name in one file is ignored with its references", async () => {
+    const files = [
+      { path: "p/A.java", content: "package p;\nclass A { B b; }\nclass A { C c; Ghost g; }" },
+      { path: "p/B.java", content: "package p;\nclass B {}" },
+      { path: "p/C.java", content: "package p;\nclass C {}" },
+    ];
+    const g = await analyzeJavaSources(files);
+    assert.deepEqual(edgesFrom(g, "p.A"), ["p.B [uses]"]);
+    assert.deepEqual(diagnostics(g), ["duplicate-type p/A.java:3 p.A"]);
+    assert.equal(g.stats.references.total, 1);
+  });
+
   test("a nested type is visible only inside its own top-level type", async () => {
     const content = "package p;\nclass A { static class Inner {} }\nclass B { Inner x; }";
     const g = await analyzeJavaSources([{ path: "p/A.java", content }]);
