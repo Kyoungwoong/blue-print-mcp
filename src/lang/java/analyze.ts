@@ -1,5 +1,6 @@
 // Java source files -> DependencyGraph (ADR-0006). Name resolution follows ADR-0004:
-//   1. types declared in the same file (nested and local too)
+//   1. types declared in the same file: a member or local type where it is in scope, then the
+//      file's top-level types
 //   2. single-type imports (and single static imports)
 //   3. the same package
 //   4. on-demand (wildcard) imports and java.lang, at equal priority
@@ -42,7 +43,7 @@ interface SourceIndex {
 
 interface FileScope {
   pkg: string;
-  /** Types visible by simple name from the current top-level type: the file's top-level types and its own nested ones. */
+  /** The file's top-level types (member and local types are settled during extraction: `enclosed`). */
   declared: Map<string, string>;
   /** Simple name -> dotted import, for single-type and single static imports. */
   single: Map<string, string>;
@@ -207,7 +208,8 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
   for (const { path, facts } of parsed) {
     const types = facts.types.filter((t) => owned.has(`${path}\u0000${t.name}`));
     if (types.length === 0) continue;
-    const scope: FileScope = { pkg: facts.packageName, declared: new Map(), single: new Map(), wildcards: [] };
+    const declared = new Map(facts.types.map((t) => [t.name, t.name]));
+    const scope: FileScope = { pkg: facts.packageName, declared, single: new Map(), wildcards: [] };
     for (const imp of facts.imports) {
       if (imp.isWildcard) scope.wildcards.push(imp);
       else scope.single.set(lastSegment(imp.name), imp.name);
@@ -227,11 +229,10 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
 
     for (const type of types) {
       const from = qualify(facts.packageName, type.name);
-      scope.declared = new Map(facts.types.map((t) => [t.name, t.name]));
-      // A member type shadows a same-named top-level type of the file inside its own top-level type.
-      for (const nested of type.nestedTypes) scope.declared.set(nested, type.name);
       for (const ref of type.references) {
-        addEdges(record(resolveName(ref.name, scope, index), path, ref.line, ref.name, ref.weak), [from], ref.kind, ref.line);
+        // A type declared around the reference shadows every other meaning of its name (JLS 6.4.1).
+        const resolution: Resolution = ref.enclosed ? { status: "resolved", id: from } : resolveName(ref.name, scope, index);
+        addEdges(record(resolution, path, ref.line, ref.name, ref.weak), [from], ref.kind, ref.line);
       }
     }
   }

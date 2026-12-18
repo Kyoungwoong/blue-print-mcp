@@ -176,6 +176,64 @@ describe("scopes inside one file", () => {
     assert.deepEqual(edgesFrom(g, "p.B"), ["p.Shared [uses]"]);
   });
 
+  test("a deeper member type or a local class hides a top-level type only inside its own scope", async () => {
+    const content = [
+      "package p;",
+      "class A {",
+      "  static class X { static class Shared {} Shared inX; }",
+      "  Shared inA;",
+      "  void m() { class Shared {} Shared local; }",
+      "  void n() { Shared other; }",
+      "}",
+      "enum E { ONE { Shared inConstant; }; static class Shared {} }",
+      "class Shared {}",
+    ].join("\n");
+    const g = await analyzeJavaSources([{ path: "p/A.java", content }]);
+    const lines = (from: string) => g.edges.find((e) => e.from === from && e.to === "p.Shared")?.locations.map((l) => l.line);
+    assert.deepEqual(lines("p.A"), [4, 6]);
+    assert.deepEqual(edgesFrom(g, "p.E"), []);
+  });
+
+  // One case per kind of body or block that can declare a type: each fails if its container is not a scope.
+  const shadowingCases: [string, string][] = [
+    ["class body", "class A { static class Shared {} Shared s; }"],
+    ["interface body", "interface A { class Shared {} Shared s(); }"],
+    ["enum body", "enum A { ONE; static class Shared {} Shared s; }"],
+    ["annotation type body", "@interface A { class Shared {} Shared s(); }"],
+    ["method block", "class A { void m() { class Shared {} Shared s; } }"],
+    ["constructor body", "class A { A() { class Shared {} Shared s; } }"],
+    ["switch statement group", "class A { void m(int i) { switch (i) { case 1: class Shared {} Shared s; } } }"],
+  ];
+  for (const [where, declaration] of shadowingCases) {
+    test(`a type declared in a ${where} shadows the top-level type of the same name there`, async () => {
+      const g = await analyzeJavaSources([{ path: "p/A.java", content: `package p;\n${declaration}\nclass Shared {}` }]);
+      assert.deepEqual(edgesFrom(g, "p.A"), []);
+    });
+  }
+
+  test("a local class is in scope only from its declaration on", async () => {
+    const content = "package p;\nclass A {\n  void m() {\n    Shared before;\n    class Shared {}\n    Shared after;\n  }\n}\nclass Shared {}";
+    const g = await analyzeJavaSources([{ path: "p/A.java", content }]);
+    assert.deepEqual(g.edges.find((e) => e.from === "p.A" && e.to === "p.Shared")?.locations.map((l) => l.line), [4]);
+  });
+
+  test("a record's member types are in scope in its header, its other clauses are not", async () => {
+    const content = [
+      "package p;",
+      "import java.util.List;",
+      "record R(List<Item> items, Item first)",
+      "    implements Item.Marker {",
+      "  record Item() { interface Marker {} }",
+      "}",
+      "class Item { interface Marker {} }",
+    ].join("\n");
+    const g = await analyzeJavaSources([{ path: "p/R.java", content }]);
+    // the header (line 3) sees R.Item; the implements clause (line 4) does not, so there Item is p.Item
+    const edge = g.edges.find((e) => e.from === "p.R" && e.to === "p.Item");
+    assert.deepEqual([edge?.count, edge?.locations.map((l) => l.line)], [1, [4]]);
+    assert.deepEqual(diagnostics(g), []);
+  });
+
   test("a type parameter hides a type only inside the declaration that declares it", async () => {
     const files = [
       { path: "p/Order.java", content: "package p;\npublic class Order {}" },
@@ -206,6 +264,9 @@ describe("project loader", () => {
       put("src/main/java/com/acme/adapter/out/Persistence.java", "package com.acme.adapter.out;\nclass Persistence {}");
       put("src/main/java/com/acme/target/Target.java", "package com.acme.target;\nclass Target {}");
       put("src/main/java/com/acme/bin/Bin.java", "package com.acme.bin;\nclass Bin {}");
+      // a package named src next to one named out: below a src directory nothing is a module root
+      put("src/main/java/com/acme/src/Src.java", "package com.acme.src;\nclass Src {}");
+      put("src/main/java/com/acme/out/Port.java", "package com.acme.out;\nclass Port {}");
       // a Gradle subproject configured only from the root (no build file of its own): src/ marks it
       put("settings.gradle", "include 'core'");
       put("core/src/main/java/com/acme/core/Core.java", "package com.acme.core;\npublic class Core {}");
@@ -214,7 +275,9 @@ describe("project loader", () => {
         "core/src/main/java/com/acme/core/Core.java",
         "src/main/java/com/acme/adapter/out/Persistence.java",
         "src/main/java/com/acme/bin/Bin.java",
+        "src/main/java/com/acme/out/Port.java",
         "src/main/java/com/acme/port/out/LoadOrderPort.java",
+        "src/main/java/com/acme/src/Src.java",
         "src/main/java/com/acme/target/Target.java",
       ]);
     } finally {

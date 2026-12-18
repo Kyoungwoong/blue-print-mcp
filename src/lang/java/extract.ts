@@ -1,8 +1,10 @@
 // Java syntax tree -> plain facts about one file. Java-specific concepts (packages, imports,
 // annotations) stay inside src/lang/java (CLAUDE.md, ADR-0002).
 //
-// Robustness (ADR-0004): every lookup searches descendants rather than direct children, so
-// declarations that tree-sitter wrapped in an ERROR node of a half-edited file still count.
+// Robustness (ADR-0004): finding declarations and references searches descendants rather than
+// direct children, so declarations that tree-sitter wrapped in an ERROR node of a half-edited file
+// still count. The one exception is scoping (indexScopes): a member or local type wrapped in an
+// ERROR node does not shadow anything, so its name resolves as if it were not declared there.
 import type { Node } from "web-tree-sitter";
 import type { EdgeKind } from "../../core/graph.ts";
 
@@ -37,6 +39,11 @@ const SCOPE_BOUNDARIES = new Set([
   ...DECLARATION_TYPES,
 ]);
 const STARTS_UPPERCASE = /^\p{Lu}/u;
+// Where a member type is in scope (JLS 6.3): anywhere inside the body that declares it. Members
+// in an enum's enum_body_declarations are indexed under the enum_body, so constant bodies see them.
+const MEMBER_SCOPES = new Set(["class_body", "interface_body", "enum_body", "annotation_type_body"]);
+// Where a local class or record is in scope: from its declaration to the end of the block.
+const LOCAL_SCOPES = new Set(["block", "constructor_body", "switch_block_statement_group"]);
 // Declarations whose `type_parameters` field introduces names (<T>) for everything inside them.
 const GENERIC_DECLARATIONS = new Set([
   "class_declaration",
@@ -65,13 +72,22 @@ export interface JavaTypeReference {
    * resolves and is never reported as unresolved.
    */
   weak: boolean;
+  /**
+   * The first segment names a type declared around the reference (a member type of an enclosing
+   * body, or a local class of an enclosing block): it stays inside the top-level type.
+   */
+  enclosed: boolean;
 }
 
 export interface JavaTopLevelType {
   name: string;
   kind: string;
   line: number;
-  /** Simple names of the types declared inside this one (nested and local): visible only here. */
+  /**
+   * Simple names of the types declared inside this one (nested and local). Used to resolve
+   * `Outer.Inner` and `import com.x.Outer.*` from other files; scoping inside this file is
+   * settled per reference instead (JavaTypeReference.enclosed).
+   */
   nestedTypes: Set<string>;
   /** References made anywhere inside the type, nested types included (ADR-0006). */
   references: JavaTypeReference[];
@@ -133,6 +149,50 @@ function isTypeParameter(node: Node, name: string): boolean {
   return false;
 }
 
+interface ScopeIndex {
+  /** Scope node id -> name of a type declared in it -> source offset from which that name is in scope. */
+  byScope: Map<number, Map<string, number>>;
+  /** Every name in byScope: most references name none of them and skip the walk. */
+  names: Set<string>;
+}
+
+/** Built once per file, so checking a reference costs one lookup per enclosing node. */
+function indexScopes(root: Node): ScopeIndex {
+  const index: ScopeIndex = { byScope: new Map(), names: new Set() };
+  for (const decl of root.descendantsOfType(DECLARATION_TYPES)) {
+    const name = decl.childForFieldName("name")?.text;
+    let scope = decl.parent;
+    if (scope?.type === "enum_body_declarations") scope = scope.parent;
+    if (!name || !scope) continue;
+    const from = MEMBER_SCOPES.has(scope.type) ? 0 : LOCAL_SCOPES.has(scope.type) ? decl.startIndex : -1;
+    if (from < 0) continue; // the program (top-level types) or an ERROR node
+    let names = index.byScope.get(scope.id);
+    if (!names) index.byScope.set(scope.id, (names = new Map()));
+    names.set(name, Math.min(from, names.get(name) ?? from));
+    index.names.add(name);
+  }
+  return index;
+}
+
+/** True if a type called `name` is declared around the reference and in scope at it (JLS 6.3, 6.4.1). */
+function isEnclosedType(node: Node, name: string, scopes: ScopeIndex): boolean {
+  const inScope = (scope: Node) => {
+    const from = scopes.byScope.get(scope.id)?.get(name);
+    return from !== undefined && node.startIndex >= from;
+  };
+  if (!scopes.names.has(name)) return false;
+  for (let from = node, p = node.parent; p; from = p, p = p.parent) {
+    if (inScope(p)) return true;
+    // a record's member types are also in scope in its header (JLS 6.3), not in its other clauses
+    if (p.type === "record_declaration") {
+      const header = p.childForFieldName("parameters");
+      const body = p.childForFieldName("body");
+      if (header && body && from.equals(header) && inScope(body)) return true;
+    }
+  }
+  return false;
+}
+
 /** The part of a scoped/generic type that another walk step will already report. */
 function isInnerPartOfType(node: Node): boolean {
   const parent = node.parent;
@@ -141,7 +201,7 @@ function isInnerPartOfType(node: Node): boolean {
   return parent.type === "generic_type" && parent.parent?.type === "scoped_type_identifier";
 }
 
-function toReference(node: Node): JavaTypeReference | null {
+function toReference(node: Node, scopes: ScopeIndex): JavaTypeReference | null {
   switch (node.type) {
     case "type_identifier":
     case "scoped_type_identifier": {
@@ -149,19 +209,21 @@ function toReference(node: Node): JavaTypeReference | null {
       const name = typeName(node);
       if (!name || name === "var") return null;
       if (!name.includes(".") && isTypeParameter(node, name)) return null;
-      return { name, line: line(node), kind: referenceKind(node), weak: false };
+      return { name, line: line(node), kind: referenceKind(node), weak: false, enclosed: isEnclosedType(node, name.split(".")[0]!, scopes) };
     }
     case "marker_annotation":
     case "annotation": {
       const name = node.childForFieldName("name");
-      return name ? { name: compact(name.text), line: line(node), kind: "annotation", weak: false } : null;
+      if (!name) return null;
+      const text = compact(name.text);
+      return { name: text, line: line(node), kind: "annotation", weak: false, enclosed: isEnclosedType(node, text.split(".")[0]!, scopes) };
     }
     case "method_invocation":
     case "field_access":
     case "method_reference": {
       const target = node.type === "method_reference" ? node.namedChildren[0] : node.childForFieldName("object");
       if (target?.type !== "identifier" || !STARTS_UPPERCASE.test(target.text)) return null;
-      return { name: target.text, line: line(target), kind: "uses", weak: true };
+      return { name: target.text, line: line(target), kind: "uses", weak: true, enclosed: isEnclosedType(node, target.text, scopes) };
     }
     default:
       return null;
@@ -197,6 +259,7 @@ export function extractFacts(root: Node): JavaFileFacts {
     });
   }
 
+  const scopes = indexScopes(root);
   const types: JavaTopLevelType[] = [];
   for (const decl of root.descendantsOfType(DECLARATION_TYPES)) {
     if (hasDeclarationAncestor(decl)) continue;
@@ -210,7 +273,7 @@ export function extractFacts(root: Node): JavaFileFacts {
     }
     const references: JavaTypeReference[] = [];
     for (const node of decl.descendantsOfType(REFERENCE_NODES)) {
-      const ref = toReference(node);
+      const ref = toReference(node, scopes);
       if (ref) references.push(ref);
     }
     types.push({ name, kind: TYPE_DECLARATIONS[decl.type]!, line: line(nameNode), nestedTypes, references });
