@@ -10,8 +10,8 @@
 | [0004](0004-java-parser-web-tree-sitter.md) | Java 파서로 web-tree-sitter(WASM)를 쓴다 | Accepted |
 | [0005](0005-verification-with-real-projects.md) | 합성 fixture로 테스트하고, 로컬 실제 프로젝트로 벤치마크한다 | Accepted |
 | [0006](0006-dependency-graph-model.md) | 의존성 그래프는 최상위 타입 단위 노드와 집계된 간선으로 표현한다 | Accepted |
+| [0007](0007-llm-facing-output.md) | 도구 출력은 요약 우선의 텍스트로, 문자 예산 안에서 좁혀 보기로 나눈다 | Proposed |
 
 ## 작성 예정
 
-- LLM 친화적 출력 설계 (컨텍스트 예산, 요약 단위, 페이지네이션)
 - Baseline(기존 위반 동결) 전략
