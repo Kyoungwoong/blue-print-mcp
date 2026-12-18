@@ -43,11 +43,13 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 ## 하네스 (`.claude/`)
 
-- `hooks/guard-git.mjs`: main에서의 commit·merge, main으로의 push, `gh pr merge`를 차단한다.
+- `hooks/guard-git.mjs`: main에서의 commit·merge·cherry-pick·revert, main으로의 push(`--all`/`--mirror` 포함), `gh pr merge`를 차단한다. 실수 방지용이며 보안 경계는 아니다.
 - `hooks/guard-adr.mjs`: `Accepted` ADR을 수정하려 하면 사용자 확인을 요청한다.
 - `hooks/post-edit-check.mjs`: 파일 수정 후 자동 검사.
   - ADR 파일 → `docs/adr/README.md` 목록에 등록됐는지 확인
+  - `.claude/hooks/*.mjs` → 같은 이름의 `*.test.mjs` 회귀 테스트 실행
   - `.ts` 파일 → `tsconfig.json`과 로컬 `tsc`가 있으면 타입체크 (툴체인 도입 전에는 건너뜀)
+- hook 테스트 전체 실행: `node --test ".claude/hooks/*.test.mjs"`. hook의 버그를 고치면 재현 케이스를 테스트 표에 먼저 추가한다.
 - `skills/adr/`: 새 ADR 작성 절차 (`/adr`)
 - `skills/pr/`: 브랜치 → PR → 리뷰 루프 절차 (`/pr`)
 - `agents/pr-reviewer.md`: PR을 리뷰하고 결과를 PR 코멘트로 게시하는 서브 에이전트. 코드를 수정하지 않는다.

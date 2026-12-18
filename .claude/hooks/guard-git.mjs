@@ -33,16 +33,26 @@ function deny(reason) {
 }
 
 function currentBranch(cwd) {
-  const r = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, encoding: "utf8" });
+  // symbolic-ref also works on an unborn branch (no commits yet); detached HEAD -> ""
+  const r = spawnSync("git", ["symbolic-ref", "--short", "HEAD"], { cwd, encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : "";
 }
 
-// Drop text that is data, not commands: heredoc bodies and quoted strings.
-// Otherwise a PR body or commit message mentioning "git push origin main" is a false positive.
+const SINGLE_TOKEN = /^[\w.\/@:+~^-]+$/;
+
+// Drop text that is data, not commands, so a PR body or commit message that mentions
+// "git push origin main" is not a false positive:
+//   - heredoc bodies (the rest of the heredoc's first line is kept: "<<'EOF' && git push")
+//   - quoted strings, except a single token like "main" or 'HEAD:main', which is unquoted
+//   - redirections such as 2>&1 or >/dev/null, which would otherwise look like refspecs
 function stripData(command) {
   return command
-    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, "<<HEREDOC")
-    .replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "STR");
+    .replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, " $3")
+    .replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g, (_, dq, sq) => {
+      const inner = dq ?? sq;
+      return SINGLE_TOKEN.test(inner) ? inner : "STR";
+    })
+    .replace(/\d*[<>]{1,2}&?\s*[^\s;&|<>]*/g, " ");
 }
 
 // "FOO=1 git -C dir -c k=v commit -m x" -> { tool: "git", sub: "commit", args: [...] }
@@ -103,6 +113,9 @@ for (const segment of segments) {
   }
 
   if (sub === "push") {
+    if (args.includes("--all") || args.includes("--mirror")) {
+      deny("`git push --all`/`--mirror`는 로컬 main까지 push합니다. 작업 브랜치만 push하세요.");
+    }
     const refspecs = positional.slice(1); // first positional is the remote
     const targets = refspecs.length > 0 ? refspecs.map((r) => pushTarget(r, branch)) : [branch];
     if (targets.includes(PROTECTED)) {
