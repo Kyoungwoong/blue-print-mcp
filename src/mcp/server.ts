@@ -35,7 +35,8 @@ const GRAPH_DESCRIPTION = [
   "pass cursor to continue where the last reply stopped.",
 ].join(" ");
 
-const graphInput = z.object({
+// Strict: an unknown key (a typo like `namespace`) is an error, not a silently wider result.
+const graphInput = z.strictObject({
   namespaces: z.array(z.string()).optional().describe('Only these packages, e.g. ["com.shop.order"]. Omit for all.'),
   section: z.enum(["all", "cycles", "dependencies"]).optional().describe("cycles, dependencies, or all (default)."),
   budget: z

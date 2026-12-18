@@ -18,5 +18,9 @@ if (!isDirectory) {
   process.exit(1);
 }
 
-serveStdio(() => createServer({ root }));
+serveStdio(() => createServer({ root }), {
+  // Out-of-band errors (unreadable input, transport failures) would otherwise leave no trace.
+  // One line per error, so a log reader can tell errors apart.
+  onerror: (error) => process.stderr.write(`blue-print-mcp: transport error: ${error.message.replace(/\s+/g, " ").trim()}\n`),
+});
 process.stderr.write(`blue-print-mcp: serving ${root} on stdio\n`);
