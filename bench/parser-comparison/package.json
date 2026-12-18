@@ -1,0 +1,12 @@
+{
+  "name": "parser-comparison",
+  "private": true,
+  "description": "ADR-0004 parser comparison. Separate package: its native dependencies stay out of the engine.",
+  "type": "module",
+  "dependencies": {
+    "java-parser": "3.0.1",
+    "tree-sitter": "0.21.1",
+    "tree-sitter-java": "0.23.5",
+    "web-tree-sitter": "0.27.3"
+  }
+}

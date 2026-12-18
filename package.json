@@ -1,0 +1,32 @@
+{
+  "name": "blue-print-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Static architecture analysis of Java projects for AI coding agents (MCP server)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "grammars"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "test:hooks": "node --test \".claude/hooks/*.test.mjs\"",
+    "bench": "node bench/run.ts",
+    "grammar:update": "node scripts/update-grammar.mjs"
+  },
+  "dependencies": {
+    "web-tree-sitter": "0.27.3"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}
