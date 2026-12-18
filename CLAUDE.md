@@ -25,6 +25,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 ## 구조와 명령
 
 - `src/core/`: 언어 중립 그래프 모델(ADR-0006), Tarjan SCC, 순환·패키지 뷰. Java를 모른다.
+- `src/core/output/`: LLM용 출력 계층(ADR-0007). `render.ts`가 묶음 문서를 예산 안에 배치하고(개요·생략 안내·진단 요약·커서), `graph-view.ts` 같은 뷰가 분석 결과를 묶음 문서로 바꾼다. MCP 타입을 쓰지 않고 `{ ok, text }`를 낸다.
 - `src/lang/java/`: Java 어댑터. web-tree-sitter 파싱(`parser.ts`, 트리는 이 파일 밖으로 나가지 않음), 사실 추출(`extract.ts`), 이름 해석과 그래프 생성(`analyze.ts`).
 - `src/project.ts`: 디렉터리에서 `.java`만 모아 분석. `src/index.ts`: 공개 API.
 - `grammars/`: 저장소에 포함한 문법 `.wasm` (ADR-0004). 갱신은 `npm run grammar:update -- <버전>`.
