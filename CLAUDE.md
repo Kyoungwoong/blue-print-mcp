@@ -4,7 +4,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 - 문제 정의와 로드맵: [README.md](README.md)
 - 설계 결정: [docs/adr/](docs/adr/README.md). **작업 전에 관련 ADR을 먼저 읽는다.**
-- 현재 단계: **Phase 0 완료 → Phase 1 준비** (MCP 없이 핵심 엔진: Java 파싱 → 의존성 그래프 → 순환 탐지)
+- 현재 단계: **Phase 1 진행 중** (MCP 없이 핵심 엔진: Java 파싱 → 의존성 그래프 → 순환 탐지)
 
 ## 작업 원칙
 
