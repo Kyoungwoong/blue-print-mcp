@@ -30,27 +30,35 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 ## 브랜치와 PR
 
 - **main에 직접 커밋·push하지 않는다.** 모든 변경은 `<type>/<kebab-case-설명>` 브랜치 → PR → 리뷰를 거친다.
-- 흐름은 `/pr` 스킬을 따른다: 브랜치 생성 → 커밋 → push → PR 생성 → `pr-reviewer` 서브 에이전트 리뷰.
-- **리뷰-수정 반복은 최대 3라운드.** 3라운드 뒤에도 남은 필수 수정은 사용자에게 넘긴다.
-- 리뷰 결과는 PR 코멘트로 남긴다. 같은 계정이라 승인·변경 요청은 불가하므로 `--comment`로 게시한다.
-- **PR 머지는 사용자가 한다.** 에이전트는 머지하지 않는다.
+- 흐름은 `/pr` 스킬을 따른다: 브랜치 생성 → 커밋 → push → PR 생성 → `pr-reviewer` 서브 에이전트 리뷰 → 머지.
+- **리뷰어가 CLEAN(필수 수정 없음)을 주면 그 라운드에서 끝내고 squash 머지한다.** 3라운드는 상한일 뿐 매번 채우지 않는다.
+- 3라운드 뒤에도 필수 수정이 남으면 머지하지 않고 사용자에게 넘긴다.
+- 리뷰 결과는 PR 코멘트로 남긴다. 같은 계정이라 승인·변경 요청은 불가하므로 `--comment`로 게시하고, 첫 줄 마커 `<!-- pr-reviewer round:N verdict:CLEAN|CHANGES_NEEDED -->`로 판정을 기록한다.
+- 머지는 `guard-git` hook이 확인한다: `Kyoungwoong` 계정의 최신 `pr-reviewer` 리뷰가 CLEAN이고 그 리뷰가 PR의 현재 head 커밋을 대상으로 했을 때만, `gh pr merge <번호> --squash --match-head-commit <sha>` 형태로 허용된다. 다른 계정의 리뷰는 무시한다.
+
+## 커밋 작성자
+
+- 이 저장소의 커밋 작성자는 **`Kyoungwoong <43193280+Kyoungwoong@users.noreply.github.com>`만** 허용한다. 전역 git 설정(회사 계정 등)이 섞이지 않도록 저장소 로컬 설정을 쓴다:
+  `git config --local user.name "Kyoungwoong" && git config --local user.email "43193280+Kyoungwoong@users.noreply.github.com"`
+- `--author`, `-c user.*`/`author.*`/`committer.*`, `GIT_AUTHOR_*` 같은 작성자 덮어쓰기는 금지한다. `guard-git` hook이 `git var GIT_AUTHOR_IDENT`/`GIT_COMMITTER_IDENT`로 git이 실제로 쓸 작성자·커미터를 확인해 막는다.
 
 ## 컨벤션
 
 - 문서(README, ADR): 한국어. 코드 식별자·코드 주석: 영어.
 - 커밋 메시지: `type: 요약` (feat, fix, docs, refactor, test, chore). 본문은 한국어 가능.
-- 커밋과 push는 사용자가 요청할 때만 한다. 사용자가 `/pr`을 호출하거나 "PR 올려줘"처럼 PR 생성을 요청하면, 그 요청에는 해당 PR의 리뷰 반영 커밋·push(최대 3라운드)까지 포함된 것으로 본다. 에이전트가 스스로 판단해 `/pr`을 시작하지는 않는다.
+- 커밋과 push는 사용자가 요청할 때만 한다. 사용자가 `/pr`을 호출하거나 "PR 올려줘"처럼 PR 생성을 요청하면, 그 요청에는 해당 PR의 리뷰 반영 커밋·push(최대 3라운드)와, 리뷰어가 CLEAN을 준 뒤의 머지까지 포함된 것으로 본다. 에이전트가 스스로 판단해 `/pr`을 시작하지는 않는다.
 
 ## 하네스 (`.claude/`)
 
-- `hooks/guard-git.mjs`: main에서의 commit·merge·cherry-pick·revert, main으로의 push(`--all`/`--mirror` 포함), `gh pr merge`를 차단한다. 실수 방지용이며 보안 경계는 아니다.
+- `hooks/guard-git.mjs` + `hooks/lib/git-policy.mjs`: main에서의 commit·merge·cherry-pick·revert, main으로의 push(`--all`/`--mirror` 포함), 다른 작성자로의 커밋, CLEAN 리뷰 없는 `gh pr merge`를 차단한다. 판정 로직은 `lib/git-policy.mjs`의 순수 함수다. 실수 방지용이며 보안 경계는 아니다.
+  - 이 hook은 모든 Bash 호출에 걸리고 `onFailure: block`이다. hook 자체가 깨지면(문법 오류, 시간 초과) **모든 Bash 명령이 막힌다.** 이때는 Bash가 아닌 Edit 도구로 hook을 고치거나(Edit은 이 hook의 대상이 아니다), 사용자가 `.claude/settings.json`에서 해당 hook 항목을 잠시 빼서 복구한다.
 - `hooks/guard-adr.mjs`: `Accepted` ADR을 수정하려 하면 사용자 확인을 요청한다.
 - `hooks/post-edit-check.mjs`: 파일 수정 후 자동 검사.
   - ADR 파일 → `docs/adr/README.md` 목록에 등록됐는지 확인
-  - `.claude/hooks/*.mjs` → 같은 이름의 `*.test.mjs` 회귀 테스트 실행
+  - `.claude/hooks/` 아래 `.mjs` → hook 테스트 전체 실행
   - `.ts` 파일 → `tsconfig.json`과 로컬 `tsc`가 있으면 타입체크 (툴체인 도입 전에는 건너뜀)
 - hook 테스트 전체 실행: `node --test ".claude/hooks/*.test.mjs"`. hook의 버그를 고치면 재현 케이스를 테스트 표에 먼저 추가한다.
 - `skills/adr/`: 새 ADR 작성 절차 (`/adr`)
-- `skills/pr/`: 브랜치 → PR → 리뷰 루프 절차 (`/pr`)
+- `skills/pr/`: 브랜치 → PR → 리뷰 → 머지 절차 (`/pr`)
 - `agents/pr-reviewer.md`: PR을 리뷰하고 결과를 PR 코멘트로 게시하는 서브 에이전트. 코드를 수정하지 않는다.
 - `.github/pull_request_template.md`: PR 본문 템플릿

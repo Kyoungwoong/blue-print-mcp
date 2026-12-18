@@ -14,7 +14,8 @@
       "Bash(gh pr diff *)",
       "Bash(gh pr checks *)",
       "Bash(gh pr list *)",
-      "Bash(gh pr review * --comment *)"
+      "Bash(gh pr review * --comment *)",
+      "Bash(gh pr merge * --squash *)"
     ],
     "deny": [
       "Read(./.env)",
@@ -22,7 +23,6 @@
       "Bash(git push --force *)",
       "Bash(git push -f *)",
       "Bash(git reset --hard *)",
-      "Bash(gh pr merge *)",
       "mcp__github__merge_pull_request"
     ]
   },
@@ -34,7 +34,8 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-git.mjs\"",
-            "timeout": 10
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       },
