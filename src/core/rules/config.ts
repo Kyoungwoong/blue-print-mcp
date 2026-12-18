@@ -182,9 +182,13 @@ function selector(r: Reader, node: unknown, path: string): Selector | undefined 
   return out;
 }
 
-function namedSelectors(r: Reader, node: unknown, path: string): NamedSelector[] {
+/**
+ * The valid selectors, and every name the section declares: a name whose entry was rejected still counts
+ * as declared, so references to it do not add "not declared" problems on top of the real one.
+ */
+function namedSelectors(r: Reader, node: unknown, path: string): { selectors: NamedSelector[]; names: string[] } {
   const entries = r.map(node, path);
-  if (!entries) return [];
+  if (!entries) return { selectors: [], names: [] };
   const out: NamedSelector[] = [];
   for (const [name, { key, value }] of entries) {
     if (name === "") {
@@ -198,7 +202,7 @@ function namedSelectors(r: Reader, node: unknown, path: string): NamedSelector[]
     const s = selector(r, value, join(path, name));
     if (s) out.push({ name, selector: s, line: r.lineOf(key) ?? 0 });
   }
-  return out;
+  return { selectors: out, names: [...entries.keys()].filter((name) => name !== "") };
 }
 
 function allowMap(r: Reader, node: unknown, path: string, declared: readonly string[], what: string): Map<string, string[]> {
@@ -348,15 +352,24 @@ function ignores(r: Reader, node: unknown, ruleIds: readonly string[], cycleRule
     };
     const from = pattern("from");
     const to = pattern("to");
-    if (fields.has("to") && rule !== undefined && (rule === UNASSIGNED_RULE || cycleRuleIds.includes(rule))) {
+    // A side whose pattern was rejected is already reported; judging "matches everything" without it would mislead.
+    const patternRejected = (["from", "to"] as const).some((name) => fields.has(name) && (name === "from" ? from : to) === undefined);
+    const noTarget = rule !== undefined && (rule === UNASSIGNED_RULE || cycleRuleIds.includes(rule));
+    if (fields.has("to") && noTarget) {
       const what = rule === UNASSIGNED_RULE ? "an unassigned class has no target" : "a cycle has no target";
       r.problem(fields.get("to")!.key, join(path, "to"), `cannot be used here: ${what}; match it with from only.`);
     }
     if (!fields.has("from") && !fields.has("to")) r.problem(item, path, "needs from or to (a package pattern) saying which part of the rule it silences.");
     // ".." is a valid pattern, and narrow on one side is fine; ".." on every given side silences the whole rule.
     const given = [from, to].filter((v) => v !== undefined);
-    if (given.length > 0 && given.every((v) => v === "..")) {
-      r.problem(item, path, "matches every dependency of the rule; narrow from or to to the packages the exception is for.");
+    if (!patternRejected && given.length > 0 && given.every((v) => v === "..")) {
+      r.problem(
+        item,
+        path,
+        noTarget
+          ? "matches everything the rule reports; narrow from to the packages the exception is for."
+          : "matches every dependency of the rule; narrow from or to to the packages the exception is for.",
+      );
       return;
     }
     if (rule === undefined || reason === undefined || (from === undefined && to === undefined)) return;
@@ -417,8 +430,11 @@ export function parseBlueprint(text: string): BlueprintResult {
     }
   }
 
-  const layers = top.has("layers") ? namedSelectors(r, top.get("layers")!.value, "layers") : [];
-  const modules = top.has("modules") ? namedSelectors(r, top.get("modules")!.value, "modules") : [];
+  const none = { selectors: [], names: [] };
+  const layerSection = top.has("layers") ? namedSelectors(r, top.get("layers")!.value, "layers") : none;
+  const moduleSection = top.has("modules") ? namedSelectors(r, top.get("modules")!.value, "modules") : none;
+  const layers = layerSection.selectors;
+  const modules = moduleSection.selectors;
 
   let unassigned: Severity = "warning";
   const un = top.get("unassigned");
@@ -428,12 +444,12 @@ export function parseBlueprint(text: string): BlueprintResult {
     if (sev) unassigned = r.oneOf(sev.value, "unassigned.severity", SEVERITIES) ?? "warning";
   }
 
-  const layerNames = layers.map((l) => l.name);
-  const moduleNames = modules.map((m) => m.name);
+  const layerNames = layerSection.names;
+  const moduleNames = moduleSection.names;
   const declared = top.has("rules") ? rules(r, top.get("rules")!.value, layerNames, moduleNames) : { rules: [], ids: [], cycleIds: [] };
   const ruleList = declared.rules;
   const ignoreList = top.has("ignore") ? ignores(r, top.get("ignore")!.value, declared.ids, declared.cycleIds) : [];
-  if (!top.has("rules") && layers.length === 0 && modules.length === 0) r.problem(doc.contents, "", "declares nothing to check: add layers or modules and rules.");
+  if (!top.has("rules") && layerNames.length === 0 && moduleNames.length === 0) r.problem(doc.contents, "", "declares nothing to check: add layers or modules and rules.");
 
   if (r.problems.length > 0) {
     const offset = (p: ConfigProblem) => r.offsets.get(p) ?? -1;
