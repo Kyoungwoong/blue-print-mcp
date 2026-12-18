@@ -121,7 +121,6 @@ function referenceKind(node: Node): EdgeKind {
   return "uses";
 }
 
-/** The part of a scoped/generic type that another walk step will already report. */
 /** True if an enclosing class, interface, record, method or constructor declares `<name>`. */
 function isTypeParameter(node: Node, name: string): boolean {
   for (let p = node.parent; p; p = p.parent) {
@@ -134,6 +133,7 @@ function isTypeParameter(node: Node, name: string): boolean {
   return false;
 }
 
+/** The part of a scoped/generic type that another walk step will already report. */
 function isInnerPartOfType(node: Node): boolean {
   const parent = node.parent;
   if (!parent) return false;

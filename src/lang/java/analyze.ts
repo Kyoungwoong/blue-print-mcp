@@ -228,7 +228,8 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
     for (const type of types) {
       const from = qualify(facts.packageName, type.name);
       scope.declared = new Map(facts.types.map((t) => [t.name, t.name]));
-      for (const nested of type.nestedTypes) if (!scope.declared.has(nested)) scope.declared.set(nested, type.name);
+      // A member type shadows a same-named top-level type of the file inside its own top-level type.
+      for (const nested of type.nestedTypes) scope.declared.set(nested, type.name);
       for (const ref of type.references) {
         addEdges(record(resolveName(ref.name, scope, index), path, ref.line, ref.name, ref.weak), [from], ref.kind, ref.line);
       }
