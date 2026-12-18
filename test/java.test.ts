@@ -169,6 +169,13 @@ describe("scopes inside one file", () => {
     assert.deepEqual(diagnostics(g), ["unresolved p/A.java:3 Inner"]);
   });
 
+  test("inside its top-level type, a nested type hides a same-named top-level type of the file", async () => {
+    const content = "package p;\nclass A { static class Shared {} Shared s; }\nclass Shared {}\nclass B { Shared s; }";
+    const g = await analyzeJavaSources([{ path: "p/A.java", content }]);
+    assert.deepEqual(edgesFrom(g, "p.A"), []);
+    assert.deepEqual(edgesFrom(g, "p.B"), ["p.Shared [uses]"]);
+  });
+
   test("a type parameter hides a type only inside the declaration that declares it", async () => {
     const files = [
       { path: "p/Order.java", content: "package p;\npublic class Order {}" },
@@ -199,7 +206,12 @@ describe("project loader", () => {
       put("src/main/java/com/acme/adapter/out/Persistence.java", "package com.acme.adapter.out;\nclass Persistence {}");
       put("src/main/java/com/acme/target/Target.java", "package com.acme.target;\nclass Target {}");
       put("src/main/java/com/acme/bin/Bin.java", "package com.acme.bin;\nclass Bin {}");
+      // a Gradle subproject configured only from the root (no build file of its own): src/ marks it
+      put("settings.gradle", "include 'core'");
+      put("core/src/main/java/com/acme/core/Core.java", "package com.acme.core;\npublic class Core {}");
+      put("core/build/generated/sources/delombok/com/acme/core/Core.java", "package com.acme.core;\npublic class Core {}");
       assert.deepEqual(collectJavaSources(root).map((s) => s.path), [
+        "core/src/main/java/com/acme/core/Core.java",
         "src/main/java/com/acme/adapter/out/Persistence.java",
         "src/main/java/com/acme/bin/Bin.java",
         "src/main/java/com/acme/port/out/LoadOrderPort.java",
