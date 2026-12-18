@@ -15,6 +15,9 @@ export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [".git", ".gradle", ".id
  * (a Gradle subproject configured only from the root has no build file of its own).
  * Below a `src` directory, which holds sources rather than modules, a `src` child no longer
  * makes a module root, so a package named `src` does not hide a sibling package named `out`.
+ * Known limit: when the analysis root itself is a source root (`proj/src/main/java`), that is
+ * not known (the root's own path is not inspected: `~/src/project` would be misread), so a
+ * `com/acme/src` package there still makes `com/acme` a module root.
  * Directory entries are not followed through symbolic links: a linked build file or `src`
  * does not make a module root, as linked directories are not walked either.
  */

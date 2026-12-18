@@ -194,6 +194,29 @@ describe("scopes inside one file", () => {
     assert.deepEqual(edgesFrom(g, "p.E"), []);
   });
 
+  // One case per kind of body or block that can declare a type: each fails if its container is not a scope.
+  const shadowingCases: [string, string][] = [
+    ["class body", "class A { static class Shared {} Shared s; }"],
+    ["interface body", "interface A { class Shared {} Shared s(); }"],
+    ["enum body", "enum A { ONE; static class Shared {} Shared s; }"],
+    ["annotation type body", "@interface A { class Shared {} Shared s(); }"],
+    ["method block", "class A { void m() { class Shared {} Shared s; } }"],
+    ["constructor body", "class A { A() { class Shared {} Shared s; } }"],
+    ["switch statement group", "class A { void m(int i) { switch (i) { case 1: class Shared {} Shared s; } } }"],
+  ];
+  for (const [where, declaration] of shadowingCases) {
+    test(`a type declared in a ${where} shadows the top-level type of the same name there`, async () => {
+      const g = await analyzeJavaSources([{ path: "p/A.java", content: `package p;\n${declaration}\nclass Shared {}` }]);
+      assert.deepEqual(edgesFrom(g, "p.A"), []);
+    });
+  }
+
+  test("a local class is in scope only from its declaration on", async () => {
+    const content = "package p;\nclass A {\n  void m() {\n    Shared before;\n    class Shared {}\n    Shared after;\n  }\n}\nclass Shared {}";
+    const g = await analyzeJavaSources([{ path: "p/A.java", content }]);
+    assert.deepEqual(g.edges.find((e) => e.from === "p.A" && e.to === "p.Shared")?.locations.map((l) => l.line), [4]);
+  });
+
   test("a record's member types are in scope in its header, its other clauses are not", async () => {
     const content = [
       "package p;",
