@@ -9,7 +9,7 @@
 | [0003](0003-rule-file-format.md) | 아키텍처 규칙 파일 형식 (`blueprint.yml`) | Accepted |
 | [0004](0004-java-parser-web-tree-sitter.md) | Java 파서로 web-tree-sitter(WASM)를 쓴다 | Accepted |
 | [0005](0005-verification-with-real-projects.md) | 합성 fixture로 테스트하고, 로컬 실제 프로젝트로 벤치마크한다 | Accepted |
-| [0006](0006-dependency-graph-model.md) | 의존성 그래프는 최상위 타입 단위 노드와 집계된 간선으로 표현한다 | Proposed |
+| [0006](0006-dependency-graph-model.md) | 의존성 그래프는 최상위 타입 단위 노드와 집계된 간선으로 표현한다 | Accepted |
 
 ## 작성 예정
 
