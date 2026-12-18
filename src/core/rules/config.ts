@@ -202,7 +202,14 @@ function namedSelectors(r: Reader, node: unknown, path: string): { selectors: Na
     const s = selector(r, value, join(path, name));
     if (s) out.push({ name, selector: s, line: r.lineOf(key) ?? 0 });
   }
-  return { selectors: out, names: [...entries.keys()].filter((name) => name !== "") };
+  // "" stays in: the section did declare something, so rules need not say "no layers are declared".
+  return { selectors: out, names: [...entries.keys()] };
+}
+
+/** The "(declared: …)" hint after an unknown name; a rejected empty name is not worth listing. */
+function declaredHint(declared: readonly string[], what: string): string {
+  const shown = declared.filter((name) => name !== "");
+  return shown.length > 0 ? ` (declared: ${shown.join(", ")})` : ` (no ${what}s are declared)`;
 }
 
 function allowMap(r: Reader, node: unknown, path: string, declared: readonly string[], what: string): Map<string, string[]> {
@@ -210,7 +217,7 @@ function allowMap(r: Reader, node: unknown, path: string, declared: readonly str
   const entries = r.map(node, path);
   if (!entries) return out;
   const known = (name: string) => declared.includes(name);
-  const hint = declared.length > 0 ? ` (declared: ${declared.join(", ")})` : ` (no ${what}s are declared)`;
+  const hint = declaredHint(declared, what);
   for (const [name, { key, value }] of entries) {
     if (!known(name)) r.problem(key, join(path, name), `"${name}" is not a declared ${what}${hint}.`);
     const targets = r.strings(value, join(path, name)) ?? [];
@@ -238,7 +245,7 @@ function endpoint(r: Reader, node: unknown, path: string, layers: readonly strin
     const name = r.string(entry.value, join(path, kind));
     if (name === undefined) return undefined;
     if (!declared.includes(name)) {
-      r.problem(entry.value, join(path, kind), `"${name}" is not a declared ${kind}${declared.length > 0 ? ` (declared: ${declared.join(", ")})` : ` (no ${kind}s are declared)`}.`);
+      r.problem(entry.value, join(path, kind), `"${name}" is not a declared ${kind}${declaredHint(declared, kind)}.`);
     }
     return kind === "layer" ? { layer: name } : { module: name };
   }
@@ -361,7 +368,8 @@ function ignores(r: Reader, node: unknown, ruleIds: readonly string[], cycleRule
     }
     if (!fields.has("from") && !fields.has("to")) r.problem(item, path, "needs from or to (a package pattern) saying which part of the rule it silences.");
     // ".." is a valid pattern, and narrow on one side is fine; ".." on every given side silences the whole rule.
-    const given = [from, to].filter((v) => v !== undefined);
+    // `to` on a rule without targets is already rejected above; it does not widen the exception.
+    const given = [from, noTarget ? undefined : to].filter((v) => v !== undefined);
     if (!patternRejected && given.length > 0 && given.every((v) => v === "..")) {
       r.problem(
         item,

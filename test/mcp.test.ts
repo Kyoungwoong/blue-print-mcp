@@ -150,9 +150,10 @@ describe("dependency direction (ADR-0008)", () => {
     readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
       .map((file) => file.replaceAll("\\", "/"))
       .filter((file) => file.endsWith(".ts") && !file.startsWith("mcp/"));
-  // Static and side-effect imports, re-exports, dynamic import() and require(), with or without spaces.
+  // Static and side-effect imports, re-exports, dynamic import() and require(), with or without spaces,
+  // in any quotes; a relative path reaches the adapter through any segments ending in mcp/.
   const importsAdapter = (source: string) =>
-    /\b(?:from|import|require)\s*\(?\s*["'](?:@modelcontextprotocol\/|zod(?:\/|["'])|(?:\.{1,2}\/)+mcp\/)/.test(source);
+    /\b(?:from|import|require)\s*\(?\s*["'`](?:@modelcontextprotocol\/|zod(?:\/|["'`])|\.{1,2}\/(?:[^"'`\n]*\/)?mcp\/)/.test(source);
 
   test("nothing outside src/mcp/ imports the MCP SDK, zod or the adapter", () => {
     const files = engineFiles();
@@ -174,10 +175,13 @@ describe("dependency direction (ADR-0008)", () => {
       'const z = await import("zod");',
       'const s = await import ( "./mcp/server.ts" );',
       'const { McpServer } = require("@modelcontextprotocol/server");',
+      "const z = await import(`zod`);",
+      "const { McpServer } = require(`@modelcontextprotocol/server`);",
+      'import { x } from "../core/../mcp/server.ts";',
     ]) {
       assert.equal(importsAdapter(source), true, source);
     }
-    for (const source of ['import { x } from "./core/graph.ts";', 'import { zodiac } from "./zodiac.ts";', 'const name = "zod";', 'const lib = "@modelcontextprotocol/server";', 'import("./zodiac.ts");', 'import { sign } from "zodiac";']) {
+    for (const source of ['import { x } from "./core/graph.ts";', 'import { zodiac } from "./zodiac.ts";', 'const name = "zod";', 'const lib = "@modelcontextprotocol/server";', 'import("./zodiac.ts");', 'import { sign } from "zodiac";', 'import { x } from "./lang/mcpish/x.ts";', 'import { x } from "../notmcp/x.ts";', "const z = await import(`zodiac`);"]) {
       assert.equal(importsAdapter(source), false, source);
     }
   });
@@ -192,12 +196,26 @@ describe("transport error log line", () => {
     const line = transportErrorLine(new Error("x".repeat(5000)));
     assert.equal(line, `blue-print-mcp: transport error: ${"x".repeat(1000)}…(5000 chars)\n`);
     assert.equal(transportErrorLine(new Error("y".repeat(1000))), `blue-print-mcp: transport error: ${"y".repeat(1000)}\n`);
+    // The cut never splits a surrogate pair.
+    assert.equal(transportErrorLine(new Error(`${"x".repeat(999)}\u{1F600}y`)), `blue-print-mcp: transport error: ${"x".repeat(999)}…(1002 chars)\n`);
   });
 
   test("errors without a message still give a line", () => {
     assert.equal(transportErrorLine("plain text"), "blue-print-mcp: transport error: plain text\n");
     assert.equal(transportErrorLine(undefined), "blue-print-mcp: transport error: undefined\n");
-    assert.equal(transportErrorLine({ message: 42 }), "blue-print-mcp: transport error: [object Object]\n");
+    assert.equal(transportErrorLine({ message: 42 }), "blue-print-mcp: transport error: 42\n");
+    assert.equal(transportErrorLine(new Error("")), "blue-print-mcp: transport error: Error\n");
+    assert.equal(transportErrorLine(new TypeError("")), "blue-print-mcp: transport error: TypeError\n");
+  });
+
+  test("an error that cannot be printed does not throw", () => {
+    const hostile = {
+      get message(): string {
+        throw new Error("boom");
+      },
+    };
+    assert.equal(transportErrorLine(hostile), "blue-print-mcp: transport error: (unprintable error)\n");
+    assert.equal(transportErrorLine(Object.create(null)), "blue-print-mcp: transport error: (unprintable error)\n");
   });
 });
 
