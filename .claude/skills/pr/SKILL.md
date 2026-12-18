@@ -7,6 +7,8 @@ description: blue-print-mcp의 작업을 브랜치 → PR → 리뷰 루프로 m
 
 요청: $ARGUMENTS
 
+사용자가 `/pr`을 호출했거나 PR 생성을 직접 요청한 경우에만 이 절차를 시작한다. 그 요청은 이 PR의 리뷰 반영 커밋·push까지 포함한다 (CLAUDE.md 컨벤션).
+
 ## 1. 브랜치
 
 - 현재 브랜치가 `main`이면 작업 브랜치를 만든다: `git switch -c <type>/<kebab-case-설명>`
