@@ -2,7 +2,7 @@
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
-**상태:** Phase 0, 설계 단계. 아직 동작하는 코드는 없습니다.
+**상태:** Phase 1 진행 중 (MCP 없이 핵심 엔진 구현). 아직 사용할 수 있는 도구는 없습니다.
 
 ---
 
@@ -67,7 +67,7 @@ blue-print-mcp는 **AI 에이전트가 작업 루프 안에서 직접 호출**�
 
 ## 로드맵
 
-- [ ] **Phase 0**: 범위 결정, 저장소 구성, 규칙 파일 형식 설계
+- [x] **Phase 0**: 범위 결정, 저장소 구성, 규칙 파일 형식 설계
 - [ ] **Phase 1**: MCP 없이 핵심 엔진 구현 (Java 파싱 → 의존성 그래프 → 순환 탐지)
 - [ ] **Phase 2**: 최소 MCP 서버 (`get_dependency_graph`, `detect_architecture_violation`) + 도그푸딩
 - [ ] **Phase 3**: `analyze_change_impact`, 에이전트 hook 연동
