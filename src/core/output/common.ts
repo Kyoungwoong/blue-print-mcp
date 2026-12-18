@@ -1,0 +1,124 @@
+// Pieces every view shares (ADR-0007): names, counts, an edge as an item, the analysis notes of the
+// first line and the tail, and how a call's narrowing parameters meet the cursor's.
+import type { Dependency, DependencyGraph, DiagnosticCode } from "../graph.ts";
+import { type CursorState, decodeCursor, MAX_PARAMS_BYTES, paramsBytes } from "./cursor.ts";
+import { type OutputItem, type OutputResult, renderError } from "./render.ts";
+
+export const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+export const byList = (a: readonly string[], b: readonly string[]) => {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const c = byString(a[i]!, b[i]!);
+    if (c !== 0) return c;
+  }
+  return a.length - b.length;
+};
+
+/** The default (unnamed) namespace, written so it cannot be mistaken for a name. */
+export const show = (namespace: string) => (namespace === "" ? "(default)" : namespace);
+export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+export const quote = (value: string) => JSON.stringify(value);
+
+export function commonPrefix(a: string, b: string): number {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i;
+}
+
+/** The part of a type id after its namespace: a head already names the namespace. */
+export function local(id: string, namespace: string): string {
+  return namespace !== "" && id.startsWith(`${namespace}.`) ? id.slice(namespace.length + 1) : id;
+}
+
+/** "from -> to [kinds] xN" with locations; later locations in the same file are written as ":line". */
+export function edgeItem(e: Dependency, from: string, to: string): OutputItem {
+  return {
+    label: `${from} -> ${to} [${e.kinds.join(",")}]${e.count > 1 ? ` x${e.count}` : ""}`,
+    locations: e.locations.map((l, i) => (i > 0 && e.locations[i - 1]!.file === l.file ? `:${l.line}` : `${l.file}:${l.line}`)),
+  };
+}
+
+/** First-line note when the analysis could not see everything (ADR-0007 principle 1). */
+export function incompleteness(graph: DependencyGraph): string | undefined {
+  const { filesWithSyntaxErrors, references } = graph.stats;
+  const unresolved = references.unresolved + references.ambiguous;
+  const parts: string[] = [];
+  if (filesWithSyntaxErrors > 0) parts.push(`${plural(filesWithSyntaxErrors, "file")} with syntax errors`);
+  if (unresolved > 0) {
+    const pct = (unresolved / references.total) * 100;
+    parts.push(`${pct < 0.1 ? "<0.1" : pct.toFixed(1)}% of references unresolved`);
+  }
+  return parts.length > 0 ? `Incomplete: ${parts.join(", ")}.` : undefined;
+}
+
+const DIAGNOSTIC_ORDER: readonly DiagnosticCode[] = ["syntax-error", "duplicate-type", "ambiguous", "unresolved", "external-candidate"];
+const MAX_DIAGNOSTIC_EXAMPLES = 3;
+
+/** The diagnostics summary of the tail: counts by code, then a few examples. */
+export function diagnosticLines(graph: DependencyGraph): string[] {
+  if (graph.diagnostics.length === 0) return [];
+  const counts = new Map<DiagnosticCode, number>();
+  for (const d of graph.diagnostics) counts.set(d.code, (counts.get(d.code) ?? 0) + d.count);
+  const ordered = [...graph.diagnostics].sort((a, b) => DIAGNOSTIC_ORDER.indexOf(a.code) - DIAGNOSTIC_ORDER.indexOf(b.code));
+  return [
+    `Diagnostics: ${DIAGNOSTIC_ORDER.filter((c) => counts.has(c)).map((c) => `${counts.get(c)} ${c}`).join(", ")}.`,
+    ...ordered.slice(0, MAX_DIAGNOSTIC_EXAMPLES).map((d) => `- ${d.file}:${d.line} ${d.code}${d.name ? ` ${d.name}` : ""}`),
+  ];
+}
+
+export function invalidParameter(message: string, next: string): OutputResult {
+  return renderError({ kind: "invalid-parameter", message, next });
+}
+
+/** How a view checks, fills in and serializes its narrowing parameters. */
+export interface QueryCodec<Q, E> {
+  /** Shape errors of explicit (or cursor-stored) parameters. */
+  validate(query: Q): OutputResult | undefined;
+  /** Defaults filled in, lists sorted and deduplicated. */
+  normalize(query: Q): E;
+  serialize(effective: E): string;
+  /** Whether an explicitly given parameter differs from the one stored in the cursor. */
+  conflicts(query: Q, explicit: E, stored: E): boolean;
+  /** The parameter names, for "omit … when passing cursor". */
+  names: string;
+  /** What to drop when the parameters are too long. */
+  shorten: string;
+}
+
+/**
+ * The effective parameters of a call (ADR-0007 "좁혀 보기와 다음 쪽"): explicit ones, or the
+ * cursor's when they are left out. A cursor is only bytes from the caller, so its parameters are
+ * validated like explicit ones; a foreign or mismatched cursor is an error.
+ */
+export function resolveQuery<Q extends object, E>(codec: QueryCodec<Q, E>, query: Q, cursorText: string | undefined): { effective: E; cursor?: CursorState } | { error: OutputResult } {
+  const bad = codec.validate(query);
+  if (bad) return { error: bad };
+  let effective = codec.normalize(query);
+  let cursor: CursorState | undefined;
+  if (cursorText !== undefined) {
+    const foreign = { error: invalidParameter("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.") };
+    cursor = decodeCursor(cursorText);
+    if (!cursor) return foreign;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(cursor.params);
+    } catch {
+      return foreign;
+    }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw) || codec.validate(raw as Q)) return foreign;
+    const stored = codec.normalize(raw as Q);
+    if (codec.conflicts(query, effective, stored)) {
+      return {
+        error: invalidParameter(
+          `the narrowing parameters differ from the ones this cursor was issued for (${cursor.params}).`,
+          `Omit ${codec.names} when passing cursor, or call again without cursor for the new scope.`,
+        ),
+      };
+    }
+    if (codec.serialize(stored) !== cursor.params) return foreign;
+    effective = stored;
+  }
+  if (paramsBytes(codec.serialize(effective)) > MAX_PARAMS_BYTES) {
+    return { error: invalidParameter(`the narrowing parameters are longer than ${MAX_PARAMS_BYTES} bytes.`, `Call again with ${codec.shorten}.`) };
+  }
+  return cursor ? { effective, cursor } : { effective };
+}

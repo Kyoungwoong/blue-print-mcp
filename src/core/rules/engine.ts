@@ -47,6 +47,10 @@ export interface CycleViolation extends ViolationBase {
   /** One concrete cycle through the first member: [a, b, a]. */
   example: string[];
   edges: CycleEdge[];
+  /** Sorted packages the cycle spans: of its types, its packages, or every class of its modules. */
+  namespaces: string[];
+  /** Source types at either end of the type edges inside the cycle (ADR-0007 priority, ADR-0010). */
+  sourceTypes: number;
 }
 
 export interface UnassignedViolation extends ViolationBase {
@@ -216,15 +220,6 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
     from: entry.from === undefined ? () => true : namespaceMatcher(entry.from),
     to: entry.to === undefined ? () => true : namespaceMatcher(entry.to),
   }));
-  // A module stands for the packages of its classes in scope.
-  const moduleNamespaces = new Map<string, Set<string>>();
-  for (const [id, mod] of modules?.of ?? []) {
-    let namespaces = moduleNamespaces.get(mod);
-    if (!namespaces) moduleNamespaces.set(mod, (namespaces = new Set()));
-    namespaces.add(nodeOf.get(id)!.namespace);
-  }
-  const namespacesOfMember = (v: CycleViolation, member: string): Iterable<string> =>
-    v.level === "class" ? [nodeOf.get(member)!.namespace] : v.level === "package" ? [member] : (moduleNamespaces.get(member) ?? []);
   const silenced = (v: Violation) =>
     ignoreMatchers.find(({ entry, from, to }) => {
       if (entry.rule !== v.rule) return false;
@@ -232,7 +227,7 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
         case "unassigned":
           return from(v.namespace);
         case "cycle":
-          return v.members.every((m) => [...namespacesOfMember(v, m)].every((ns) => from(ns)));
+          return v.namespaces.every((ns) => from(ns));
         default:
           return from(nodeOf.get(v.from)!.namespace) && to(nodeOf.get(v.to)!.namespace);
       }
@@ -273,26 +268,33 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
   };
 }
 
-type CycleBody = Pick<CycleViolation, "members" | "example" | "edges">;
+type CycleBody = Pick<CycleViolation, "members" | "example" | "edges" | "namespaces" | "sourceTypes">;
 
 function cycles(level: CycleLevel, graph: DependencyGraph, inScope: ReadonlySet<string>, modules: AxisMapping | undefined, nodeOf: ReadonlyMap<string, TypeNode>): CycleBody[] {
   const typeEdges = graph.edges.filter((e) => inScope.has(e.from) && inScope.has(e.to));
+  const sorted = (values: Iterable<string>) => [...new Set(values)].sort(byString);
   if (level === "class") {
     return findCycles([...inScope].sort(byString), typeEdges).map((c) => {
       const members = new Set(c.members);
       const edges = typeEdges
         .filter((e) => members.has(e.from) && members.has(e.to))
         .map((e) => ({ from: e.from, to: e.to, typeEdges: 1, count: e.count, locations: e.locations }));
-      return { members: c.members, example: c.example, edges };
+      return { members: c.members, example: c.example, edges, namespaces: sorted(c.members.map((m) => nodeOf.get(m)!.namespace)), sourceTypes: c.members.length };
     });
   }
   const groupOf =
     level === "package" ? (id: string) => nodeOf.get(id)!.namespace : (id: string) => modules?.of.get(id);
   const grouped = new Map<string, CycleEdge>();
   const groups = new Set<string>();
+  // A module stands for the packages of its classes in scope.
+  const namespacesOf = new Map<string, Set<string>>();
   for (const id of inScope) {
     const g = groupOf(id);
-    if (g !== undefined) groups.add(g);
+    if (g === undefined) continue;
+    groups.add(g);
+    let namespaces = namespacesOf.get(g);
+    if (!namespaces) namespacesOf.set(g, (namespaces = new Set()));
+    namespaces.add(nodeOf.get(id)!.namespace);
   }
   for (const e of typeEdges) {
     const from = groupOf(e.from);
@@ -307,6 +309,18 @@ function cycles(level: CycleLevel, graph: DependencyGraph, inScope: ReadonlySet<
   const all = [...grouped.values()].sort((a, b) => byString(a.from, b.from) || byString(a.to, b.to));
   return findCycles([...groups].sort(byString), all).map((c) => {
     const members = new Set(c.members);
-    return { members: c.members, example: c.example, edges: all.filter((e) => members.has(e.from) && members.has(e.to)) };
+    const ends = new Set<string>();
+    for (const e of typeEdges) {
+      const from = groupOf(e.from);
+      const to = groupOf(e.to);
+      if (from !== undefined && to !== undefined && from !== to && members.has(from) && members.has(to)) ends.add(e.from).add(e.to);
+    }
+    return {
+      members: c.members,
+      example: c.example,
+      edges: all.filter((e) => members.has(e.from) && members.has(e.to)),
+      namespaces: sorted(c.members.flatMap((m) => [...(namespacesOf.get(m) ?? [])])),
+      sourceTypes: ends.size,
+    };
   });
 }

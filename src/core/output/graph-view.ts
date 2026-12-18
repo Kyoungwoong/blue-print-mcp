@@ -1,8 +1,23 @@
 // get_dependency_graph as text (ADR-0007): cycles first, then packages by how many dependencies
 // they take part in. Works on the language-neutral graph (ADR-0006); "package" means namespace.
 import { type Cycle, namespaceCycles, namespaceGraph, typeCycles } from "../cycles.ts";
-import type { Dependency, DependencyGraph, DiagnosticCode } from "../graph.ts";
-import { canonicalParams, decodeCursor, MAX_PARAMS_BYTES, paramsBytes } from "./cursor.ts";
+import type { Dependency, DependencyGraph } from "../graph.ts";
+import {
+  byList,
+  byString,
+  commonPrefix,
+  diagnosticLines,
+  edgeItem,
+  incompleteness,
+  invalidParameter,
+  local,
+  plural,
+  type QueryCodec,
+  quote,
+  resolveQuery,
+  show,
+} from "./common.ts";
+import { canonicalParams, MAX_PARAMS_BYTES, paramsBytes } from "./cursor.ts";
 import { budgetError, DEFAULT_BUDGET, type OutputDocument, type OutputGroup, type OutputResult, renderDocument, renderError } from "./render.ts";
 
 export type GraphSection = "all" | "cycles" | "dependencies";
@@ -18,6 +33,8 @@ export interface GraphOutputOptions {
   query?: GraphQuery;
   budget?: number;
   cursor?: string;
+  /** Said after the incompleteness note of the first line, e.g. that blueprint.yml's scope was not applied. */
+  note?: string;
 }
 
 interface EffectiveQuery {
@@ -25,23 +42,8 @@ interface EffectiveQuery {
   section: GraphSection;
 }
 
-const DIAGNOSTIC_ORDER: readonly DiagnosticCode[] = ["syntax-error", "duplicate-type", "ambiguous", "unresolved", "external-candidate"];
-const MAX_DIAGNOSTIC_EXAMPLES = 3;
-
-const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const byList = (a: readonly string[], b: readonly string[]) => {
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    const c = byString(a[i]!, b[i]!);
-    if (c !== 0) return c;
-  }
-  return a.length - b.length;
-};
 /** ADR-0007: more members first, then the sorted member lists in lexicographic order. */
 const byCycle = (a: Cycle, b: Cycle) => b.members.length - a.members.length || byList(a.members, b.members);
-
-const show = (namespace: string) => (namespace === "" ? "(default)" : namespace);
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const quote = (value: string) => JSON.stringify(value);
 
 const normalize = (query: GraphQuery): EffectiveQuery => ({
   namespaces: [...new Set(query.namespaces ?? [])].sort(byString),
@@ -58,15 +60,7 @@ function narrowing(current: EffectiveQuery, target: EffectiveQuery): string | un
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
-function commonPrefix(a: string, b: string): number {
-  let i = 0;
-  while (i < a.length && i < b.length && a[i] === b[i]) i++;
-  return i;
-}
-
-function invalid(message: string, next: string): OutputResult {
-  return renderError({ kind: "invalid-parameter", message, next });
-}
+const invalid = invalidParameter;
 
 function validate(query: GraphQuery): OutputResult | undefined {
   if (query.section !== undefined && !SECTIONS.includes(query.section)) {
@@ -78,7 +72,7 @@ function validate(query: GraphQuery): OutputResult | undefined {
   return undefined;
 }
 
-function build(graph: DependencyGraph, q: EffectiveQuery): OutputDocument {
+function build(graph: DependencyGraph, q: EffectiveQuery, note: string | undefined): OutputDocument {
   const namespaceOf = new Map<string, string>();
   for (const n of graph.nodes) if (n.origin === "source") namespaceOf.set(n.id, n.namespace);
   const view = namespaceGraph(graph);
@@ -188,7 +182,7 @@ function build(graph: DependencyGraph, q: EffectiveQuery): OutputDocument {
       `in ${plural(view.namespaces.length, "package")}, ${plural(crossEdges, "type edge")} between packages, ` +
       `${plural(allPackageCycles.length, "package cycle")}, ${plural(allTypeCycles.length, "type cycle")}.`,
   };
-  const incomplete = incompleteness(graph);
+  const incomplete = [incompleteness(graph), note].filter(Boolean).join(" ");
   if (incomplete) summary.incomplete = incomplete;
   const scope = [
     q.namespaces.length > 0 ? `namespaces=${JSON.stringify(q.namespaces)}` : "",
@@ -199,78 +193,21 @@ function build(graph: DependencyGraph, q: EffectiveQuery): OutputDocument {
   return { summary, groups, diagnostics: diagnosticLines(graph), params: serialize(q) };
 }
 
-/** The part of a type id after its namespace: the group head already names the namespace. */
-function local(id: string, namespace: string): string {
-  return namespace !== "" && id.startsWith(`${namespace}.`) ? id.slice(namespace.length + 1) : id;
-}
-
-/** Locations after the first one in the same file are written as ":line". */
-function edgeItem(e: Dependency, from: string, to: string) {
-  return {
-    label: `${from} -> ${to} [${e.kinds.join(",")}]${e.count > 1 ? ` x${e.count}` : ""}`,
-    locations: e.locations.map((l, i) => (i > 0 && e.locations[i - 1]!.file === l.file ? `:${l.line}` : `${l.file}:${l.line}`)),
-  };
-}
-
-function incompleteness(graph: DependencyGraph): string | undefined {
-  const { filesWithSyntaxErrors, references } = graph.stats;
-  const unresolved = references.unresolved + references.ambiguous;
-  const parts: string[] = [];
-  if (filesWithSyntaxErrors > 0) parts.push(`${plural(filesWithSyntaxErrors, "file")} with syntax errors`);
-  if (unresolved > 0) {
-    const pct = (unresolved / references.total) * 100;
-    parts.push(`${pct < 0.1 ? "<0.1" : pct.toFixed(1)}% of references unresolved`);
-  }
-  return parts.length > 0 ? `Incomplete: ${parts.join(", ")}.` : undefined;
-}
-
-function diagnosticLines(graph: DependencyGraph): string[] {
-  if (graph.diagnostics.length === 0) return [];
-  const counts = new Map<DiagnosticCode, number>();
-  for (const d of graph.diagnostics) counts.set(d.code, (counts.get(d.code) ?? 0) + d.count);
-  const ordered = [...graph.diagnostics].sort((a, b) => DIAGNOSTIC_ORDER.indexOf(a.code) - DIAGNOSTIC_ORDER.indexOf(b.code));
-  return [
-    `Diagnostics: ${DIAGNOSTIC_ORDER.filter((c) => counts.has(c)).map((c) => `${counts.get(c)} ${c}`).join(", ")}.`,
-    ...ordered.slice(0, MAX_DIAGNOSTIC_EXAMPLES).map((d) => `- ${d.file}:${d.line} ${d.code}${d.name ? ` ${d.name}` : ""}`),
-  ];
-}
+const CODEC: QueryCodec<GraphQuery, EffectiveQuery> = {
+  validate,
+  normalize,
+  serialize,
+  conflicts: (query, explicit, stored) =>
+    (query.namespaces !== undefined && byList(explicit.namespaces, stored.namespaces) !== 0) || (query.section !== undefined && explicit.section !== stored.section),
+  names: "namespaces and section",
+  shorten: "fewer namespaces",
+};
 
 /** The dependency graph as budgeted text. Narrowing parameters may be left out with a cursor. */
 export function renderDependencyGraph(graph: DependencyGraph, options: GraphOutputOptions = {}): OutputResult {
-  const query = options.query ?? {};
-  const bad = validate(query);
-  if (bad) return bad;
-  let effective = normalize(query);
-  const cursor = options.cursor === undefined ? undefined : decodeCursor(options.cursor);
-  if (options.cursor !== undefined) {
-    if (!cursor) return invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
-    // The cursor is only bytes from the caller: its parameters are validated like explicit ones.
-    const foreign = () => invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
-    let raw: unknown;
-    try {
-      raw = JSON.parse(cursor.params);
-    } catch {
-      return foreign();
-    }
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw) || validate(raw as GraphQuery)) return foreign();
-    const stored = normalize(raw as GraphQuery);
-    const explicitNamespaces = query.namespaces !== undefined && byList(effective.namespaces, stored.namespaces) !== 0;
-    const explicitSection = query.section !== undefined && effective.section !== stored.section;
-    if (explicitNamespaces || explicitSection) {
-      return invalid(
-        `the narrowing parameters differ from the ones this cursor was issued for (${cursor.params}).`,
-        "Omit namespaces and section when passing cursor, or call again without cursor for the new scope.",
-      );
-    }
-    if (serialize(stored) !== cursor.params) {
-      return invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
-    }
-    effective = stored;
-  }
-  const params = serialize(effective);
-  if (paramsBytes(params) > MAX_PARAMS_BYTES) {
-    return invalid(`the narrowing parameters are longer than ${MAX_PARAMS_BYTES} bytes.`, "Call again with fewer namespaces.");
-  }
+  const resolved = resolveQuery(CODEC, options.query ?? {}, options.cursor);
+  if ("error" in resolved) return resolved.error;
+  const { effective, cursor } = resolved;
   const budget = options.budget ?? DEFAULT_BUDGET;
   const badBudget = budgetError(budget);
   if (badBudget) return badBudget;
@@ -298,5 +235,5 @@ export function renderDependencyGraph(graph: DependencyGraph, options: GraphOutp
       details: [`Source namespaces (${ordered.length}), closest first:`, ...(ordered.length > 0 ? ordered.map(quote) : ["(none)"])],
     });
   }
-  return renderDocument(build(graph, effective), budget, cursor);
+  return renderDocument(build(graph, effective, options.note), budget, cursor);
 }

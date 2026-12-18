@@ -4,18 +4,22 @@
 const MAX_MESSAGE = 1000;
 
 function describe(error: unknown): string {
-  const { message, name } = (error ?? {}) as { message?: unknown; name?: unknown };
+  const message = ((error ?? {}) as { message?: unknown }).message;
   if (typeof message === "string" && message.trim() !== "") return message;
-  // An Error with an empty message still has a name worth showing.
-  if (error instanceof Error) return typeof name === "string" && name !== "" ? name : "Error";
-  if (message !== undefined && message !== null) return String(message);
-  return String(error);
+  // An Error with an empty message still has a name worth showing; it is read only here, so a
+  // name that cannot be read never hides a readable message.
+  if (error instanceof Error) {
+    const name: unknown = error.name;
+    return typeof name === "string" && name !== "" ? name : "Error";
+  }
+  if (message !== undefined && message !== null && typeof message !== "string") return String(message);
+  return typeof message === "string" ? "" : String(error);
 }
 
 export function transportErrorLine(error: unknown): string {
   let text: string;
   try {
-    text = describe(error).replace(/\s+/g, " ").trim();
+    text = describe(error).replace(/\s+/g, " ").trim() || "(empty error)";
   } catch {
     text = "(unprintable error)";
   }
