@@ -277,9 +277,60 @@ describe("dependency graph view", async () => {
     assert.deepEqual(deps.split("\n").filter((l) => l.startsWith("## ")), ["## com.shop.payment: 1 type, 3 out, 1 in, 0 external"]);
   });
 
-  test("a package others only depend on is still shown, and an unknown name is reported", () => {
-    const r = renderDependencyGraph(g, { query: { namespaces: ["com.shop.common", "com.shop.nope"] } }).text.split("\n");
-    assert.match(r[0]!, / Scope: namespaces=\["com\.shop\.common","com\.shop\.nope"\] \(no such source namespace: com\.shop\.nope\)\.$/);
+  test("an unknown namespace is an invalid parameter that lists the known ones", () => {
+    const r = renderDependencyGraph(g, { query: { namespaces: ["com.shop.common", "com.shop.nope", "org.springframework.stereotype"] } });
+    assert.equal(r.ok, false);
+    assert.equal(
+      r.text,
+      [
+        'Error (invalid-parameter): namespaces has names that are not source namespaces: "com.shop.nope", "org.springframework.stereotype".',
+        "Next: Call again with namespaces from the list below (closest first), or omit namespaces.",
+        "",
+        "Source namespaces (4), closest first:",
+        '"com.shop.common"',
+        '"com.shop.inventory"',
+        '"com.shop.order"',
+        '"com.shop.payment"',
+      ].join("\n"),
+    );
+  });
+
+  test("names in the error are the values the tool takes, so the default package is \"\"", () => {
+    const d = new GraphBuilder();
+    d.addNode({ id: "A", name: "A", namespace: "", origin: "source" });
+    d.addNode({ id: "a.B", name: "B", namespace: "a", origin: "source" });
+    const graph = d.build([], 2, 0, { total: 0, resolvedSource: 0, resolvedExternal: 0, unresolved: 0, ambiguous: 0, externalCandidate: 0 });
+    assert.equal(
+      renderDependencyGraph(graph, { query: { namespaces: ["(default)"] } }).text,
+      [
+        'Error (invalid-parameter): namespaces has names that are not source namespaces: "(default)".',
+        "Next: Call again with namespaces from the list below (closest first), or omit namespaces.",
+        "",
+        "Source namespaces (2), closest first:",
+        '""',
+        '"a"',
+      ].join("\n"),
+    );
+    assert.equal(renderDependencyGraph(graph, { query: { namespaces: [""] } }).ok, true);
+  });
+
+  test("the closest names come first, so a typo's neighbour survives a long list", () => {
+    const d = new GraphBuilder();
+    for (const ns of ["a.x", "b.y", "b.z"]) d.addNode({ id: `${ns}.T`, name: "T", namespace: ns, origin: "source" });
+    const graph = d.build([], 3, 0, { total: 0, resolvedSource: 0, resolvedExternal: 0, unresolved: 0, ambiguous: 0, externalCandidate: 0 });
+    const lines = renderDependencyGraph(graph, { query: { namespaces: ["b.q"] } }).text.split("\n");
+    assert.deepEqual(lines.slice(3), ["Source namespaces (3), closest first:", '"b.y"', '"b.z"', '"a.x"']);
+    const none = renderDependencyGraph(new GraphBuilder().build([], 0, 0, { total: 0, resolvedSource: 0, resolvedExternal: 0, unresolved: 0, ambiguous: 0, externalCandidate: 0 }), { query: { namespaces: ["x"] } });
+    assert.deepEqual(none.text.split("\n").slice(3), ["Source namespaces (0), closest first:", "(none)"]);
+  });
+
+  test("the budget is checked before the namespaces", () => {
+    assert.match(renderDependencyGraph(g, { query: { namespaces: ["nope"] }, budget: 1 }).text, /^Error \(invalid-parameter\): budget must be/);
+  });
+
+  test("a package others only depend on is still shown", () => {
+    const r = renderDependencyGraph(g, { query: { namespaces: ["com.shop.common"] } }).text.split("\n");
+    assert.match(r[0]!, / Scope: namespaces=\["com\.shop\.common"\]\.$/);
     assert.deepEqual(r.slice(1), [
       "",
       "## com.shop.common: 1 type, 0 out, 2 in, 0 external",
@@ -299,8 +350,11 @@ describe("dependency graph view", async () => {
     assert.equal(r.ok, false);
     assert.match(r.text, /^Error \(invalid-parameter\): section must be one of all, cycles, dependencies/);
     assert.equal(renderDependencyGraph(g, { cursor: "nope!" }).ok, false);
-    const foreign = encodeCursor({ position: 1, fingerprint: FP, params: "{}" });
-    assert.match(renderDependencyGraph(g, { cursor: foreign }).text, /^Error \(invalid-parameter\): cursor is not a cursor this tool issued/);
+    // A cursor is only bytes: parameters read back from it are validated like explicit ones.
+    for (const params of ["{}", "null", '{"namespaces":[],"section":"bogus"}', '{"namespaces":[1],"section":"all"}']) {
+      const forged = encodeCursor({ position: 1, fingerprint: FP, params });
+      assert.match(renderDependencyGraph(g, { cursor: forged }).text, /^Error \(invalid-parameter\): cursor is not a cursor this tool issued/, params);
+    }
   });
 });
 
@@ -386,5 +440,8 @@ describe("dependency graph view: ordering and pages", () => {
     const changed = renderDependencyGraph(huge, { cursor, query: { section: "all" }, budget: 5_000 });
     assert.equal(changed.ok, false);
     assert.match(changed.text, /^Error \(invalid-parameter\): the narrowing parameters differ/);
+    const narrowed = cursorOf(renderDependencyGraph(huge, { query: { namespaces: ["a"] }, budget: 5_000 }).text)!;
+    const gone = renderDependencyGraph(graph, { cursor: narrowed, budget: 5_000 });
+    assert.equal(gone.text, "Error (stale-cursor): namespaces in this cursor no longer exist: \"a\".\nNext: Call again without cursor to start from the first page.");
   });
 });

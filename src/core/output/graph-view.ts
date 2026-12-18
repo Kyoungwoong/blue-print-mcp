@@ -3,7 +3,7 @@
 import { type Cycle, namespaceCycles, namespaceGraph, typeCycles } from "../cycles.ts";
 import type { Dependency, DependencyGraph, DiagnosticCode } from "../graph.ts";
 import { canonicalParams, decodeCursor, MAX_PARAMS_BYTES, paramsBytes } from "./cursor.ts";
-import { DEFAULT_BUDGET, type OutputDocument, type OutputGroup, type OutputResult, renderDocument, renderError } from "./render.ts";
+import { budgetError, DEFAULT_BUDGET, type OutputDocument, type OutputGroup, type OutputResult, renderDocument, renderError } from "./render.ts";
 
 export type GraphSection = "all" | "cycles" | "dependencies";
 const SECTIONS: readonly GraphSection[] = ["all", "cycles", "dependencies"];
@@ -56,6 +56,12 @@ function narrowing(current: EffectiveQuery, target: EffectiveQuery): string | un
   if (byList(current.namespaces, target.namespaces) !== 0) parts.push(`namespaces=${JSON.stringify(target.namespaces)}`);
   if (current.section !== target.section) parts.push(`section=${quote(target.section)}`);
   return parts.length > 0 ? parts.join(" ") : undefined;
+}
+
+function commonPrefix(a: string, b: string): number {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i;
 }
 
 function invalid(message: string, next: string): OutputResult {
@@ -188,9 +194,6 @@ function build(graph: DependencyGraph, q: EffectiveQuery): OutputDocument {
     q.namespaces.length > 0 ? `namespaces=${JSON.stringify(q.namespaces)}` : "",
     q.section !== "all" ? `section=${quote(q.section)}` : "",
   ].filter(Boolean);
-  const known = new Set(view.namespaces.map((n) => n.id));
-  const unknown = q.namespaces.filter((n) => !known.has(n));
-  if (unknown.length > 0) scope.push(`(no such source namespace: ${unknown.map(show).join(", ")})`);
   if (scope.length > 0) summary.scope = `Scope: ${scope.join(" ")}.`;
 
   return { summary, groups, diagnostics: diagnosticLines(graph), params: serialize(q) };
@@ -241,12 +244,16 @@ export function renderDependencyGraph(graph: DependencyGraph, options: GraphOutp
   const cursor = options.cursor === undefined ? undefined : decodeCursor(options.cursor);
   if (options.cursor !== undefined) {
     if (!cursor) return invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
-    let stored: EffectiveQuery;
+    // The cursor is only bytes from the caller: its parameters are validated like explicit ones.
+    const foreign = () => invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
+    let raw: unknown;
     try {
-      stored = normalize(JSON.parse(cursor.params) as GraphQuery);
+      raw = JSON.parse(cursor.params);
     } catch {
-      return invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
+      return foreign();
     }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw) || validate(raw as GraphQuery)) return foreign();
+    const stored = normalize(raw as GraphQuery);
     const explicitNamespaces = query.namespaces !== undefined && byList(effective.namespaces, stored.namespaces) !== 0;
     const explicitSection = query.section !== undefined && effective.section !== stored.section;
     if (explicitNamespaces || explicitSection) {
@@ -264,5 +271,32 @@ export function renderDependencyGraph(graph: DependencyGraph, options: GraphOutp
   if (paramsBytes(params) > MAX_PARAMS_BYTES) {
     return invalid(`the narrowing parameters are longer than ${MAX_PARAMS_BYTES} bytes.`, "Call again with fewer namespaces.");
   }
-  return renderDocument(build(graph, effective), options.budget ?? DEFAULT_BUDGET, cursor);
+  const budget = options.budget ?? DEFAULT_BUDGET;
+  const badBudget = budgetError(budget);
+  if (badBudget) return badBudget;
+  // An unknown name is an error, not a note: a note in the first line would be cut first.
+  // Names are written as the values the tool takes (JSON strings, "" for the default namespace).
+  const known = [...new Set(graph.nodes.filter((n) => n.origin === "source").map((n) => n.namespace))];
+  const unknown = effective.namespaces.filter((n) => !known.includes(n));
+  if (unknown.length > 0) {
+    const names = unknown.map(quote).join(", ");
+    if (cursor) {
+      return renderError({
+        kind: "stale-cursor",
+        message: `namespaces in this cursor no longer exist: ${names}.`,
+        next: "Call again without cursor to start from the first page.",
+      });
+    }
+    // Closest first (longest common prefix with any unknown name), so a typo's neighbour is
+    // still listed when the error cap cuts a long list.
+    const closeness = (ns: string) => Math.max(...unknown.map((u) => commonPrefix(ns, u)));
+    const ordered = known.sort((a, b) => closeness(b) - closeness(a) || byString(a, b));
+    return renderError({
+      kind: "invalid-parameter",
+      message: `namespaces has names that are not source namespaces: ${names}.`,
+      next: "Call again with namespaces from the list below (closest first), or omit namespaces.",
+      details: [`Source namespaces (${ordered.length}), closest first:`, ...(ordered.length > 0 ? ordered.map(quote) : ["(none)"])],
+    });
+  }
+  return renderDocument(build(graph, effective), budget, cursor);
 }
