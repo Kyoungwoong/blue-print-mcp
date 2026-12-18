@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { GraphBuilder } from "../src/core/graph.ts";
+import { renderDependencyGraph } from "../src/core/output/graph-view.ts";
+import type { DependencyGraph } from "../src/index.ts";
+import { createServer, type ServerOptions } from "../src/mcp/server.ts";
+import { analyzeJavaProject } from "../src/project.ts";
+
+const repo = fileURLToPath(new URL("../", import.meta.url));
+const fixture = (name: string) => join(repo, "fixtures", name);
+const cursorOf = (text: string) => /cursor="([^"]+)"/.exec(text)?.[1];
+const textOf = (result: { content: unknown }) => {
+  const content = result.content as { type: string; text: string }[];
+  assert.equal(content.length, 1);
+  assert.equal(content[0]?.type, "text");
+  return content[0].text;
+};
+
+async function connect(options: Partial<ServerOptions> & { root?: string } = {}) {
+  const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
+  const server = createServer({ root: options.root ?? fixture("cycles"), ...options });
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await server.connect(serverEnd);
+  await client.connect(clientEnd);
+  return { client, close: async () => { await client.close(); await server.close(); } };
+}
+
+/** 40 packages in a chain, each with long type names, so a 5,000 budget needs several pages. */
+function bigGraph(): DependencyGraph {
+  const b = new GraphBuilder();
+  const long = "X".repeat(60);
+  for (let p = 0; p < 40; p++) {
+    for (let t = 0; t < 4; t++) b.addNode({ id: `p${p}.${long}${t}`, name: `${long}${t}`, namespace: `p${p}`, origin: "source" });
+  }
+  for (let p = 0; p < 39; p++) {
+    for (let t = 0; t < 4; t++) b.addEdge(`p${p}.${long}${t}`, `p${p + 1}.${long}${t}`, "uses", { file: `p${p}/A.java`, line: t + 1 });
+  }
+  return b.build([], 160, 0, { total: 156, resolvedSource: 156, resolvedExternal: 0, unresolved: 0, ambiguous: 0, externalCandidate: 0 });
+}
+
+describe("MCP adapter", () => {
+  test("lists get_dependency_graph as a read-only tool with the ADR-0008 parameters", async () => {
+    const { client, close } = await connect();
+    const { tools } = await client.listTools();
+    await close();
+    assert.deepEqual(tools.map((t) => t.name), ["get_dependency_graph"]);
+    const tool = tools[0]!;
+    assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
+    const schema = tool.inputSchema as { properties: Record<string, { type?: string; enum?: string[]; minimum?: number; maximum?: number }>; required?: string[] };
+    assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "namespaces", "section"]);
+    assert.deepEqual(schema.required ?? [], []);
+    assert.deepEqual(schema.properties.section?.enum, ["all", "cycles", "dependencies"]);
+    assert.equal(schema.properties.budget?.minimum, 5000);
+    assert.equal(schema.properties.budget?.maximum, 40000);
+    assert.equal(schema.properties.namespaces?.type, "array");
+    assert.match(tool.description ?? "", /cursor/);
+  });
+
+  test("a call returns the output layer's text unchanged, analyzing the server's root", async () => {
+    const roots: string[] = [];
+    const { client, close } = await connect({ analyze: (root) => { roots.push(root); return analyzeJavaProject(root); } });
+    const result = await client.callTool({ name: "get_dependency_graph", arguments: { section: "cycles" } });
+    await close();
+    assert.deepEqual(roots, [fixture("cycles")]);
+    assert.equal(result.isError ?? false, false);
+    const expected = renderDependencyGraph(await analyzeJavaProject(fixture("cycles")), { query: { section: "cycles" } }).text;
+    assert.equal(textOf(result), expected);
+    assert.match(textOf(result), /^Dependency graph: /);
+  });
+
+  test("every parameter reaches the output layer, and a cursor continues across calls", async () => {
+    const graph = bigGraph();
+    const { client, close } = await connect({ analyze: async () => graph });
+    const first = await client.callTool({ name: "get_dependency_graph", arguments: { namespaces: ["p1", "p2"], section: "dependencies", budget: 5000 } });
+    const direct = renderDependencyGraph(graph, { query: { namespaces: ["p1", "p2"], section: "dependencies" }, budget: 5000 });
+    assert.equal(textOf(first), direct.text);
+    const all = await client.callTool({ name: "get_dependency_graph", arguments: { budget: 5000 } });
+    assert.equal(textOf(all), renderDependencyGraph(graph, { budget: 5000 }).text);
+    assert.notEqual(textOf(all), renderDependencyGraph(graph).text, "the budget changes this page");
+    const cursor = cursorOf(textOf(all));
+    assert.ok(cursor, "a 5,000 budget pages this graph");
+    const second = await client.callTool({ name: "get_dependency_graph", arguments: { cursor } });
+    await close();
+    // The cursor carries the narrowing, not the budget (ADR-0007), so this page uses the default.
+    assert.equal(textOf(second), renderDependencyGraph(graph, { cursor }).text);
+    assert.match(textOf(second), /\(continued\)|Showing items/);
+  });
+
+  test("an output-layer error is an isError result with the error text", async () => {
+    const { client, close } = await connect();
+    const result = await client.callTool({ name: "get_dependency_graph", arguments: { namespaces: ["com.shop.nope"] } });
+    await close();
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /^Error \(invalid-parameter\): namespaces has names that are not source namespaces: "com\.shop\.nope"\./);
+  });
+
+  test("arguments of the wrong shape are rejected before any analysis", async () => {
+    let analyses = 0;
+    const { client, close } = await connect({ analyze: async () => { analyses++; return bigGraph(); } });
+    for (const args of [{ budget: 100 }, { budget: 5000.5 }, { section: "bogus" }, { namespaces: "p1" }]) {
+      const result = await client.callTool({ name: "get_dependency_graph", arguments: args });
+      assert.equal(result.isError, true, JSON.stringify(args));
+    }
+    await close();
+    assert.equal(analyses, 0);
+  });
+
+  test("a failed analysis is an error the model can act on; the stack goes to the log only", async () => {
+    const logs: string[] = [];
+    const { client, close } = await connect({
+      analyze: async () => { throw new Error("EACCES: permission denied, scandir 'x'"); },
+      log: (message) => logs.push(message),
+    });
+    const result = await client.callTool({ name: "get_dependency_graph", arguments: {} });
+    await close();
+    assert.equal(result.isError, true);
+    assert.equal(
+      textOf(result),
+      [
+        "Error (analysis-failed): the project could not be analyzed: EACCES: permission denied, scandir 'x'",
+        "Next: Check that the server's project directory exists and is readable, then call again.",
+      ].join("\n"),
+    );
+    assert.equal(logs.length, 1);
+    assert.match(logs[0]!, /^get_dependency_graph: analysis failed: Error: EACCES[^]*\n\s+at /);
+  });
+});
+
+describe("dependency direction (ADR-0008)", () => {
+  test("the engine and the Java adapter import neither the MCP SDK nor zod", () => {
+    const offenders: string[] = [];
+    for (const dir of ["src/core", "src/lang"]) {
+      for (const file of readdirSync(join(repo, dir), { recursive: true, encoding: "utf8" })) {
+        if (!file.endsWith(".ts")) continue;
+        const source = readFileSync(join(repo, dir, file), "utf8");
+        if (/from\s+["'](@modelcontextprotocol\/|zod)|\.\.\/mcp\//.test(source)) offenders.push(`${dir}/${file}`);
+      }
+    }
+    assert.deepEqual(offenders, []);
+  });
+});
+
+describe("stdio entry point", () => {
+  const main = join(repo, "src", "mcp", "main.ts");
+  let client: Client;
+
+  before(async () => {
+    client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [main, fixture("cycles")], stderr: "pipe" }));
+  });
+  after(async () => {
+    await client.close();
+  });
+
+  test("serves the tool over stdio for the directory given on the command line", async () => {
+    const result = await client.callTool({ name: "get_dependency_graph", arguments: { section: "cycles" } });
+    assert.equal(result.isError ?? false, false);
+    assert.equal(textOf(result), renderDependencyGraph(await analyzeJavaProject(fixture("cycles")), { query: { section: "cycles" } }).text);
+  });
+
+  test("refuses to start on a path that is not a directory", () => {
+    const missing = join(repo, "fixtures", "no-such-dir");
+    const run = spawnSync(process.execPath, [main, missing], { encoding: "utf8", input: "" });
+    assert.equal(run.status, 1);
+    assert.equal(run.stdout, "");
+    assert.equal(run.stderr, `blue-print-mcp: not a directory: ${missing}\nUsage: blue-print-mcp [project-dir]\n`);
+  });
+});

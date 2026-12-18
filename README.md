@@ -2,7 +2,7 @@
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
-**상태:** Phase 2 진행 중 (최소 MCP 서버). Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구는 아직 없습니다.
+**상태:** Phase 2 진행 중 (최소 MCP 서버). Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, 첫 MCP 도구 `get_dependency_graph`를 stdio 서버로 제공합니다.
 
 ---
 
@@ -39,11 +39,36 @@ blue-print-mcp는 **AI 에이전트가 작업 루프 안에서 직접 호출**�
 
 ---
 
+## 사용법
+
+빌드한 뒤, 분석할 Java 프로젝트 디렉터리를 인자로 서버를 등록합니다. 인자를 빼면 서버의 작업 디렉터리를 분석합니다.
+
+```sh
+npm install && npm run build
+```
+
+`.mcp.json` 예시:
+
+```json
+{
+  "mcpServers": {
+    "blue-print": {
+      "command": "node",
+      "args": ["/path/to/blue-print-mcp/dist/mcp/main.js", "/path/to/java-project"]
+    }
+  }
+}
+```
+
+도구는 그 디렉터리만 읽고, 경로를 매개변수로 받지 않습니다 ([ADR-0008](docs/adr/0008-mcp-server-adapter.md)).
+
+---
+
 ## 제공할 MCP Tool (계획)
 
 | Tool | 기능 | 우선순위 |
 |---|---|---|
-| `get_dependency_graph` | 패키지·클래스 의존관계 조회 | Phase 2 |
+| `get_dependency_graph` | 패키지·클래스 의존관계 조회 | Phase 2 (제공 중) |
 | `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 |
 | `analyze_change_impact` | Git diff 기반 변경 영향 범위 분석 | Phase 3 |
 | `compare_architecture` | 이전 스냅샷과 현재 구조 비교 | Phase 4 |

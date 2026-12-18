@@ -10,6 +10,9 @@
   "exports": {
     ".": "./dist/index.js"
   },
+  "bin": {
+    "blue-print-mcp": "./dist/mcp/main.js"
+  },
   "files": [
     "dist",
     "grammars"
@@ -23,9 +26,12 @@
     "grammar:update": "node scripts/update-grammar.mjs"
   },
   "dependencies": {
-    "web-tree-sitter": "0.27.3"
+    "@modelcontextprotocol/server": "2.6.0",
+    "web-tree-sitter": "0.27.3",
+    "zod": "4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "26.6.12",
     "typescript": "7.1.2"
   }
