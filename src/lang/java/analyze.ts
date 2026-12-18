@@ -234,7 +234,11 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
       for (const ref of type.references) {
         // A type declared around the reference shadows every other meaning of its name (JLS 6.4.1).
         const resolution: Resolution = ref.enclosed ? { status: "resolved", id: from } : resolveName(ref.name, scope, index);
-        addEdges(record(resolution, path, ref.line, ref.name, ref.weak), [from], ref.kind, ref.line);
+        const target = record(resolution, path, ref.line, ref.name, ref.weak);
+        addEdges(target, [from], ref.kind, ref.line);
+        // Like every reference, a nested annotation type resolves to its top-level node (ADR-0006):
+        // @Outer.Inner marks the type with x.Outer, so a selector names the top-level type.
+        if (ref.marker) builder.addMarker(from, target ?? ref.name);
       }
     }
   }

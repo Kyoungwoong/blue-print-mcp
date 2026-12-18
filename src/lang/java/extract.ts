@@ -77,6 +77,8 @@ export interface JavaTypeReference {
    * body, or a local class of an enclosing block): it stays inside the top-level type.
    */
   enclosed: boolean;
+  /** An annotation directly on the top-level type declaration: also a marker (ADR-0009). */
+  marker?: true;
 }
 
 export interface JavaTopLevelType {
@@ -274,7 +276,10 @@ export function extractFacts(root: Node): JavaFileFacts {
     const references: JavaTypeReference[] = [];
     for (const node of decl.descendantsOfType(REFERENCE_NODES)) {
       const ref = toReference(node, scopes);
-      if (ref) references.push(ref);
+      if (!ref) continue;
+      // The declaration's own modifiers are the only place an annotation has the declaration as grandparent.
+      if (ref.kind === "annotation" && node.parent?.parent?.id === decl.id) ref.marker = true;
+      references.push(ref);
     }
     types.push({ name, kind: TYPE_DECLARATIONS[decl.type]!, line: line(nameNode), nestedTypes, references });
   }

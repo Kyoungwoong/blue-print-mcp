@@ -22,6 +22,12 @@ export interface TypeNode {
   kind?: string;
   file?: string;
   line?: number;
+  /**
+   * Types that mark the declaration itself (ADR-0009; Java: annotations directly on the top-level
+   * type declaration): node ids when resolved, else the name as written. Sorted, unique; absent
+   * when there are none.
+   */
+  markers?: string[];
 }
 
 export interface Dependency {
@@ -98,6 +104,14 @@ export class GraphBuilder {
     return true;
   }
 
+  /** Records that `marker` marks the declaration of node `id` (ADR-0009). */
+  addMarker(id: string, marker: string): void {
+    const node = this.#nodes.get(id);
+    if (!node) return;
+    if (!node.markers) node.markers = [];
+    if (!node.markers.includes(marker)) node.markers.push(marker);
+  }
+
   /** Self dependencies are dropped: they carry no architectural information. */
   addEdge(from: string, to: string, kind: EdgeKind, location: SourceLocation): void {
     if (from === to) return;
@@ -114,7 +128,9 @@ export class GraphBuilder {
 
   /** Sorted, JSON-serializable result (ADR-0006: deterministic output). */
   build(diagnostics: Diagnostic[], files: number, filesWithSyntaxErrors: number, references: ReferenceStats): DependencyGraph {
-    const nodes = [...this.#nodes.values()].sort((a, b) => byString(a.id, b.id));
+    const nodes = [...this.#nodes.values()]
+      .map((n) => (n.markers ? { ...n, markers: [...n.markers].sort(byString) } : n))
+      .sort((a, b) => byString(a.id, b.id));
     const edges = [...this.#edges.values()]
       .map((e) => ({ ...e, kinds: [...e.kinds].sort((a, b) => EDGE_KIND_ORDER.indexOf(a) - EDGE_KIND_ORDER.indexOf(b)) }))
       .sort((a, b) => byString(a.from, b.from) || byString(a.to, b.to));

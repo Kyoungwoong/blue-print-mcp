@@ -259,6 +259,25 @@ describe("scopes inside one file", () => {
   });
 });
 
+describe("markers: annotations on the type declaration itself (ADR-0009)", () => {
+  test("only annotations directly on a top-level type become its markers, resolved when possible", async () => {
+    const g = await analyzeJavaSources([
+      { path: "a/Svc.java", content: "package a;\nimport x.ann.Service;\nimport x.ann.Tx;\nimport x.ann.Inject;\n@Service @lib.Audited @Unknown\nclass Svc {\n  @Inject Object f;\n  @Tx void m(@Inject int p) {}\n  @Service static class Inner {}\n}\n" },
+      { path: "a/Local.java", content: "package a;\n@Local.Mark\npublic class Local { @interface Mark {} }\n" },
+      { path: "a/Plain.java", content: "package a;\nclass Plain { @x.ann.Tx void m() {} }\n" },
+    ]);
+    const markers = Object.fromEntries(g.nodes.filter((n) => n.origin === "source").map((n) => [n.id, n.markers]));
+    assert.deepEqual(markers, {
+      "a.Local": ["a.Local"],
+      "a.Plain": undefined,
+      "a.Svc": ["Unknown", "lib.Audited", "x.ann.Service"],
+    });
+    assert.equal(Object.hasOwn(g.nodes.find((n) => n.id === "a.Plain")!, "markers"), false);
+    // A marker is still an ordinary annotation dependency.
+    assert.deepEqual(edgesFrom(g, "a.Svc"), ["java.lang.Object [uses]", "lib.Audited [annotation]", "x.ann.Inject [import,annotation]", "x.ann.Service [import,annotation]", "x.ann.Tx [import,annotation]"]);
+  });
+});
+
 describe("project loader", () => {
   test("a package named like a build directory is still analyzed", async () => {
     const root = mkdtempSync(join(tmpdir(), "bpm-"));
