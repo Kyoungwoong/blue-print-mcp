@@ -22,9 +22,19 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 - **규칙 파일 의미론은 ADR-0003을 따른다.** 다중 매칭은 설정 오류, 미매칭은 `unassigned` 위반.
 - **출력은 LLM이 읽는다.** 요약 우선, 결과 크기에 상한을 두고, 위반에는 `reason`과 수정 방향을 함께 담는다.
 
+## 구조와 명령
+
+- `src/core/`: 언어 중립 그래프 모델(ADR-0006), Tarjan SCC, 순환·패키지 뷰. Java를 모른다.
+- `src/lang/java/`: Java 어댑터. web-tree-sitter 파싱(`parser.ts`, 트리는 이 파일 밖으로 나가지 않음), 사실 추출(`extract.ts`), 이름 해석과 그래프 생성(`analyze.ts`).
+- `src/project.ts`: 디렉터리에서 `.java`만 모아 분석. `src/index.ts`: 공개 API.
+- `grammars/`: 저장소에 포함한 문법 `.wasm` (ADR-0004). 갱신은 `npm run grammar:update -- <버전>`.
+- `npm test`(엔진, Node의 TS 실행), `npm run typecheck`, `npm run build`, `npm run test:hooks`.
+- `npm run bench`: `bench/projects.local.json`(gitignore)에 적은 로컬 프로젝트로 벤치마크 (ADR-0005). 출력과 문서에는 A·B·C로만 적는다.
+
 ## 테스트
 
 - 분석기 테스트는 `fixtures/` 아래 **작은 Java 프로젝트**(의도적으로 위반·순환을 심어 둔 것)와 기대 결과로 검증한다.
+- 기대 결과는 분석기 출력을 복사하지 말고 손으로 적는다. 새 해석 규칙에는 그 규칙을 지워 보면 실패하는 케이스를 둔다.
 - 버그를 고칠 때는 그 버그를 재현하는 fixture나 테스트를 먼저 추가한다.
 
 ## 브랜치와 PR
