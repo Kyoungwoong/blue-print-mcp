@@ -188,9 +188,6 @@ function build(graph: DependencyGraph, q: EffectiveQuery): OutputDocument {
     q.namespaces.length > 0 ? `namespaces=${JSON.stringify(q.namespaces)}` : "",
     q.section !== "all" ? `section=${quote(q.section)}` : "",
   ].filter(Boolean);
-  const known = new Set(view.namespaces.map((n) => n.id));
-  const unknown = q.namespaces.filter((n) => !known.has(n));
-  if (unknown.length > 0) scope.push(`(no such source namespace: ${unknown.map(show).join(", ")})`);
   if (scope.length > 0) summary.scope = `Scope: ${scope.join(" ")}.`;
 
   return { summary, groups, diagnostics: diagnosticLines(graph), params: serialize(q) };
@@ -241,12 +238,16 @@ export function renderDependencyGraph(graph: DependencyGraph, options: GraphOutp
   const cursor = options.cursor === undefined ? undefined : decodeCursor(options.cursor);
   if (options.cursor !== undefined) {
     if (!cursor) return invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
-    let stored: EffectiveQuery;
+    // The cursor is only bytes from the caller: its parameters are validated like explicit ones.
+    const foreign = () => invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
+    let raw: unknown;
     try {
-      stored = normalize(JSON.parse(cursor.params) as GraphQuery);
+      raw = JSON.parse(cursor.params);
     } catch {
-      return invalid("cursor is not a cursor this tool issued.", "Call again without cursor to start from the first page.");
+      return foreign();
     }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw) || validate(raw as GraphQuery)) return foreign();
+    const stored = normalize(raw as GraphQuery);
     const explicitNamespaces = query.namespaces !== undefined && byList(effective.namespaces, stored.namespaces) !== 0;
     const explicitSection = query.section !== undefined && effective.section !== stored.section;
     if (explicitNamespaces || explicitSection) {
@@ -263,6 +264,24 @@ export function renderDependencyGraph(graph: DependencyGraph, options: GraphOutp
   const params = serialize(effective);
   if (paramsBytes(params) > MAX_PARAMS_BYTES) {
     return invalid(`the narrowing parameters are longer than ${MAX_PARAMS_BYTES} bytes.`, "Call again with fewer namespaces.");
+  }
+  // An unknown name is an error, not a note: a note in the first line would be cut first.
+  const known = [...new Set(graph.nodes.filter((n) => n.origin === "source").map((n) => n.namespace))].sort(byString);
+  const unknown = effective.namespaces.filter((n) => !known.includes(n));
+  if (unknown.length > 0) {
+    if (cursor) {
+      return renderError({
+        kind: "stale-cursor",
+        message: `namespaces in this cursor no longer exist: ${unknown.map(show).join(", ")}.`,
+        next: "Call again without cursor to start from the first page.",
+      });
+    }
+    return renderError({
+      kind: "invalid-parameter",
+      message: `namespaces has names that are not source namespaces: ${unknown.map(show).join(", ")}.`,
+      next: "Call again with source namespaces only (listed below), or omit namespaces.",
+      details: ["Source namespaces:", ...known.map(show)],
+    });
   }
   return renderDocument(build(graph, effective), options.budget ?? DEFAULT_BUDGET, cursor);
 }
