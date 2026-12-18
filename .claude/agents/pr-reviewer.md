@@ -65,9 +65,11 @@ gh pr view <N> --comments
 
 PR 작성자와 리뷰어가 같은 GitHub 계정이라 승인이나 변경 요청을 할 수 없다. 항상 `--comment`로 게시한다.
 
+첫 줄의 마커는 기계가 읽는다. `verdict`는 반드시 `CLEAN`(필수 수정 없음) 또는 `CHANGES_NEEDED` 중 하나로 쓴다. `guard-git` hook이 이 마커와 리뷰 대상 커밋을 보고 머지 허용 여부를 정한다.
+
 ```bash
 gh pr review <N> --comment --body-file - <<'EOF'
-<!-- pr-reviewer round:<라운드> -->
+<!-- pr-reviewer round:<라운드> verdict:<CLEAN|CHANGES_NEEDED> -->
 ## 🤖 PR 리뷰 — Round <라운드>/3
 
 **결과:** 수정 필요 (필수 N건) | 머지 가능
