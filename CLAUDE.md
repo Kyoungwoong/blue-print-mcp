@@ -27,6 +27,14 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 - 분석기 테스트는 `fixtures/` 아래 **작은 Java 프로젝트**(의도적으로 위반·순환을 심어 둔 것)와 기대 결과로 검증한다.
 - 버그를 고칠 때는 그 버그를 재현하는 fixture나 테스트를 먼저 추가한다.
 
+## 브랜치와 PR
+
+- **main에 직접 커밋·push하지 않는다.** 모든 변경은 `<type>/<kebab-case-설명>` 브랜치 → PR → 리뷰를 거친다.
+- 흐름은 `/pr` 스킬을 따른다: 브랜치 생성 → 커밋 → push → PR 생성 → `pr-reviewer` 서브 에이전트 리뷰.
+- **리뷰-수정 반복은 최대 3라운드.** 3라운드 뒤에도 남은 필수 수정은 사용자에게 넘긴다.
+- 리뷰 결과는 PR 코멘트로 남긴다. 같은 계정이라 승인·변경 요청은 불가하므로 `--comment`로 게시한다.
+- **PR 머지는 사용자가 한다.** 에이전트는 머지하지 않는다.
+
 ## 컨벤션
 
 - 문서(README, ADR): 한국어. 코드 식별자·코드 주석: 영어.
@@ -35,8 +43,12 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 ## 하네스 (`.claude/`)
 
+- `hooks/guard-git.mjs`: main에서의 commit·merge, main으로의 push, `gh pr merge`를 차단한다.
 - `hooks/guard-adr.mjs`: `Accepted` ADR을 수정하려 하면 사용자 확인을 요청한다.
 - `hooks/post-edit-check.mjs`: 파일 수정 후 자동 검사.
   - ADR 파일 → `docs/adr/README.md` 목록에 등록됐는지 확인
   - `.ts` 파일 → `tsconfig.json`과 로컬 `tsc`가 있으면 타입체크 (툴체인 도입 전에는 건너뜀)
 - `skills/adr/`: 새 ADR 작성 절차 (`/adr`)
+- `skills/pr/`: 브랜치 → PR → 리뷰 루프 절차 (`/pr`)
+- `agents/pr-reviewer.md`: PR을 리뷰하고 결과를 PR 코멘트로 게시하는 서브 에이전트. 코드를 수정하지 않는다.
+- `.github/pull_request_template.md`: PR 본문 템플릿
