@@ -28,6 +28,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 - `src/core/output/`: LLM용 출력 계층(ADR-0007). `render.ts`가 묶음 문서를 예산 안에 배치하고(개요·생략 안내·진단 요약·커서), `graph-view.ts` 같은 뷰가 분석 결과를 묶음 문서로 바꾼다. MCP 타입을 쓰지 않고 `{ ok, text }`를 낸다.
 - `src/lang/java/`: Java 어댑터. web-tree-sitter 파싱(`parser.ts`, 트리는 이 파일 밖으로 나가지 않음), 사실 추출(`extract.ts`), 이름 해석과 그래프 생성(`analyze.ts`).
 - `src/project.ts`: 디렉터리에서 `.java`만 모아 분석. `src/index.ts`: 공개 API.
+- `src/mcp/`: MCP 어댑터(ADR-0008). `server.ts`가 도구를 등록하고 출력 계층의 `{ ok, text }`를 MCP 결과로 바꾸며, `main.ts`가 시작 인자로 받은 루트 하나를 stdio로 서비스한다. MCP SDK와 zod는 이 디렉터리에서만 쓴다(`test/mcp.test.ts`가 의존 방향을 검사).
 - `grammars/`: 저장소에 포함한 문법 `.wasm` (ADR-0004). 갱신은 `npm run grammar:update -- <버전>`.
 - `npm test`(엔진, Node의 TS 실행), `npm run typecheck`, `npm run build`, `npm run test:hooks`.
 - `npm run bench`: `bench/projects.local.json`(gitignore)에 적은 로컬 프로젝트로 벤치마크 (ADR-0005). 출력과 문서에는 A·B·C로만 적는다.
