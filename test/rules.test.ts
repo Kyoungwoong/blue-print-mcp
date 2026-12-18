@@ -259,10 +259,14 @@ describe("blueprint.yml loading (ADR-0009)", () => {
             "  '': { packages: ['a..'] }",
             "  web: { packages: [], annotations: [] }",
             "  app: { annotations: ['@Service', '.Service', 'Service.', 'a..b', 'org.x.Svc'] }",
+            "  'a b': { packages: ['ab..'] }",
             "rules:",
             "  - { id: d, type: layers, allow: {} }",
             "ignore:",
             "  - { rule: d, from: '..', reason: r }",
+            "  - { rule: d, from: '..', to: '..', reason: r }",
+            "  - { rule: d, from: 'a.legacy..', to: '..', reason: narrow by from }",
+            "  - { rule: d, from: '..', to: 'b.x..', reason: narrow by to }",
           ),
         ),
       ),
@@ -273,7 +277,9 @@ describe("blueprint.yml loading (ADR-0009)", () => {
         '5 layers.app.annotations[1]: ".Service" must be a name or a qualified name, without @ or wildcards.',
         '5 layers.app.annotations[2]: "Service." must be a name or a qualified name, without @ or wildcards.',
         '5 layers.app.annotations[3]: "a..b" must be a name or a qualified name, without @ or wildcards.',
-        '9 ignore[0].from: ".." matches every package; set the rule\'s severity to off instead.',
+        '6 layers.a b: names must not contain whitespace.',
+        "10 ignore[0]: matches every dependency of the rule; narrow from or to to the packages the exception is for.",
+        "11 ignore[1]: matches every dependency of the rule; narrow from or to to the packages the exception is for.",
       ],
     );
   });
@@ -391,6 +397,15 @@ describe("rule engine semantics (ADR-0003, ADR-0009)", () => {
     assert.deepEqual(wide.violations.map(show), ["warning unassigned-class module y.C"]);
     assert.equal(wide.suppressed, 1);
     assert.deepEqual(wide.staleIgnores, []);
+  });
+
+  test("one large module maps in linear time", () => {
+    const types = Array.from({ length: 40000 }, (_, i) => `m.p${i % 500}.T${i}`);
+    const g = graph(types, []);
+    const b = load(yaml("version: 1", "modules:", "  m: { packages: ['m..'] }", "rules:", "  - { id: mc, type: no-cycles, level: module }", "ignore:", "  - { rule: mc, from: 'm..', reason: r }"));
+    const start = performance.now();
+    report(g, b);
+    assert.ok(performance.now() - start < 1000, `took ${Math.round(performance.now() - start)}ms`);
   });
 
   test("an exception for a rule that is off is not called stale", () => {

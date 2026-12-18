@@ -217,9 +217,13 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
     to: entry.to === undefined ? () => true : namespaceMatcher(entry.to),
   }));
   // A module stands for the packages of its classes in scope.
-  const moduleNamespaces = new Map<string, string[]>();
-  for (const [id, mod] of modules?.of ?? []) moduleNamespaces.set(mod, [...(moduleNamespaces.get(mod) ?? []), nodeOf.get(id)!.namespace]);
-  const namespacesOfMember = (v: CycleViolation, member: string): string[] =>
+  const moduleNamespaces = new Map<string, Set<string>>();
+  for (const [id, mod] of modules?.of ?? []) {
+    let namespaces = moduleNamespaces.get(mod);
+    if (!namespaces) moduleNamespaces.set(mod, (namespaces = new Set()));
+    namespaces.add(nodeOf.get(id)!.namespace);
+  }
+  const namespacesOfMember = (v: CycleViolation, member: string): Iterable<string> =>
     v.level === "class" ? [nodeOf.get(member)!.namespace] : v.level === "package" ? [member] : (moduleNamespaces.get(member) ?? []);
   const silenced = (v: Violation) =>
     ignoreMatchers.find(({ entry, from, to }) => {
@@ -228,7 +232,7 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
         case "unassigned":
           return from(v.namespace);
         case "cycle":
-          return v.members.every((m) => namespacesOfMember(v, m).every((ns) => from(ns)));
+          return v.members.every((m) => [...namespacesOfMember(v, m)].every((ns) => from(ns)));
         default:
           return from(nodeOf.get(v.from)!.namespace) && to(nodeOf.get(v.to)!.namespace);
       }

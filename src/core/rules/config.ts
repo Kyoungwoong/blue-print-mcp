@@ -191,6 +191,10 @@ function namedSelectors(r: Reader, node: unknown, path: string): NamedSelector[]
       r.problem(key, path, "names must not be empty.");
       continue;
     }
+    if (/\s/.test(name)) {
+      r.problem(key, join(path, name), "names must not contain whitespace.");
+      continue;
+    }
     const s = selector(r, value, join(path, name));
     if (s) out.push({ name, selector: s, line: r.lineOf(key) ?? 0 });
   }
@@ -338,7 +342,7 @@ function ignores(r: Reader, node: unknown, ruleIds: readonly string[], cycleRule
       if (!entry) return undefined;
       const value = r.string(entry.value, join(path, name));
       if (value === undefined) return undefined;
-      const error = value === ".." ? "matches every package; set the rule's severity to off instead" : namespacePatternError(value);
+      const error = namespacePatternError(value);
       if (error) r.problem(entry.value, join(path, name), `"${value}" ${error}.`);
       return error ? undefined : value;
     };
@@ -349,6 +353,12 @@ function ignores(r: Reader, node: unknown, ruleIds: readonly string[], cycleRule
       r.problem(fields.get("to")!.key, join(path, "to"), `cannot be used here: ${what}; match it with from only.`);
     }
     if (!fields.has("from") && !fields.has("to")) r.problem(item, path, "needs from or to (a package pattern) saying which part of the rule it silences.");
+    // ".." is a valid pattern, and narrow on one side is fine; ".." on every given side silences the whole rule.
+    const given = [from, to].filter((v) => v !== undefined);
+    if (given.length > 0 && given.every((v) => v === "..")) {
+      r.problem(item, path, "matches every dependency of the rule; narrow from or to to the packages the exception is for.");
+      return;
+    }
     if (rule === undefined || reason === undefined || (from === undefined && to === undefined)) return;
     out.push({ rule, reason, line: r.lineOf(item) ?? 0, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) });
   });
