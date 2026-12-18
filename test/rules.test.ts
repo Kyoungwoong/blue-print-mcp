@@ -400,7 +400,7 @@ describe("rule engine semantics (ADR-0003, ADR-0009)", () => {
   });
 
   test("one large module maps in linear time", () => {
-    const types = Array.from({ length: 40000 }, (_, i) => `m.p${i % 500}.T${i}`);
+    const types = Array.from({ length: 40000 }, (_, i) => `m.p${i}.T${i}`);
     const g = graph(types, []);
     const b = load(yaml("version: 1", "modules:", "  m: { packages: ['m..'] }", "rules:", "  - { id: mc, type: no-cycles, level: module }", "ignore:", "  - { rule: mc, from: 'm..', reason: r }"));
     const start = performance.now();
