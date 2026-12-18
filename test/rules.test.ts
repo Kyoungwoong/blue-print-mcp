@@ -33,7 +33,7 @@ describe("namespace patterns (ADR-0003 table, ADR-0009 grammar)", () => {
 
   test("invalid patterns are named, not guessed", () => {
     assert.deepEqual(
-      ["", "a...b", "a. b", "a.-b", ".a", "a."].map((p) => `${p}: ${namespacePatternError(p) ?? "ok"}`),
+      ["", "a...b", "a. b", "a.-b", ".a", "a.", "....", "a....b"].map((p) => `${p}: ${namespacePatternError(p) ?? "ok"}`),
       [
         ": is empty",
         'a...b: has an empty segment (use ".." for any segments, "." between names)',
@@ -41,6 +41,8 @@ describe("namespace patterns (ADR-0003 table, ADR-0009 grammar)", () => {
         'a.-b: has an invalid segment "-b"',
         '.a: has an empty segment (use ".." for any segments, "." between names)',
         'a.: has an empty segment (use ".." for any segments, "." between names)',
+        '....: has an empty segment (use ".." for any segments, "." between names)',
+        'a....b: has an empty segment (use ".." for any segments, "." between names)',
       ],
     );
     assert.throws(() => namespaceMatcher("a...b"), /has an empty segment/);
@@ -60,6 +62,18 @@ describe("name and path globs", () => {
     const m = nameMatcher("*RepositoryImpl");
     assert.deepEqual(["OrderRepositoryImpl", "RepositoryImpl", "OrderRepository", "RepositoryImplX"].map(m), [true, true, false, false]);
     assert.deepEqual(["A.B", "A$B"].map(nameMatcher("A.B")), [true, false]);
+    // Every fixed part in order, and a middle part may not overlap the required end.
+    assert.deepEqual(["AxBxC", "AxC", "ABC", "AxCxB"].map(nameMatcher("A*B*C")), [true, false, true, false]);
+    assert.deepEqual(["ab", "abb", "abxb"].map(nameMatcher("*ab*b")), [false, true, true]);
+  });
+
+  test("many stars against a long name stay fast (no backtracking blow-up)", () => {
+    const name = "a".repeat(60);
+    const start = performance.now();
+    assert.equal(nameMatcher("*a*a*a*a*a*a*a*b")(name), false);
+    assert.equal(nameMatcher("*a*a*a*a*a*a*a*a")(name), true);
+    assert.equal(pathMatcher("**/**/**/**/**/x")(Array.from({ length: 40 }, () => "d").join("/")), false);
+    assert.ok(performance.now() - start < 100, `took ${performance.now() - start}ms`);
   });
 
   test("paths", () => {
@@ -193,7 +207,7 @@ describe("blueprint.yml loading (ADR-0009)", () => {
       "18 rules[3].allow: is not a key of a no-cycles rule. Keys: id, type, severity, reason, level.",
       "20 ignore[0]: needs a reason: an exception must say why it exists.",
       '20 ignore[0].rule: "nope" is not a rule id (rules: direction, f, c, unassigned-class).',
-      "21 ignore[1]: needs from or to (a package pattern), so it cannot silence a whole rule.",
+      "21 ignore[1]: needs from or to (a package pattern) saying which part of the rule it silences.",
     ]);
   });
 
@@ -231,6 +245,35 @@ describe("blueprint.yml loading (ADR-0009)", () => {
         "4 rules[1].type: a modules rule needs modules to be declared.",
         "7 ignore[0].to: cannot be used here: a cycle has no target; match it with from only.",
         "8 ignore[1].to: cannot be used here: an unassigned class has no target; match it with from only.",
+      ],
+    );
+  });
+
+  test("selectors and exceptions that could never match, or would match everything", () => {
+    assert.deepEqual(
+      problems(
+        parseBlueprint(
+          yaml(
+            "version: 1",
+            "layers:",
+            "  '': { packages: ['a..'] }",
+            "  web: { packages: [], annotations: [] }",
+            "  app: { annotations: ['@Service', '.Service', 'Service.', 'a..b', 'org.x.Svc'] }",
+            "rules:",
+            "  - { id: d, type: layers, allow: {} }",
+            "ignore:",
+            "  - { rule: d, from: '..', reason: r }",
+          ),
+        ),
+      ),
+      [
+        "3 layers: names must not be empty.",
+        "4 layers.web: needs at least one of packages, annotations, classNames with a value.",
+        '5 layers.app.annotations[0]: "@Service" must be a name or a qualified name, without @ or wildcards.',
+        '5 layers.app.annotations[1]: ".Service" must be a name or a qualified name, without @ or wildcards.',
+        '5 layers.app.annotations[2]: "Service." must be a name or a qualified name, without @ or wildcards.',
+        '5 layers.app.annotations[3]: "a..b" must be a name or a qualified name, without @ or wildcards.',
+        '9 ignore[0].from: ".." matches every package; set the rule\'s severity to off instead.',
       ],
     );
   });
@@ -336,6 +379,26 @@ describe("rule engine on fixtures/rules (expected results written by hand)", asy
 });
 
 describe("rule engine semantics (ADR-0003, ADR-0009)", () => {
+  test("a module-level cycle is silenced when every class of its modules is inside from", () => {
+    const g = graph(["x.a.A", "x.b.B", "y.C"], [["x.a.A", "x.b.B"], ["x.b.B", "x.a.A"], ["x.b.B", "y.C"], ["y.C", "x.b.B"]]);
+    const mods = ["version: 1", "modules:", "  ma: { packages: ['x.a..'] }", "  mb: { packages: ['x.b..', 'y..'] }", "  mc: { packages: ['z..'] }", "rules:", "  - { id: mc, type: no-cycles, level: module }"];
+    const silenced = report(g, load(yaml(...mods, "ignore:", "  - { rule: mc, from: 'x..', reason: r }")));
+    // mb also holds y.C, outside x..: the cycle stays and the exception is stale.
+    assert.deepEqual(silenced.violations.map(show), ["error mc cycle(module) ma -> mb -> ma | ma->mb x1, mb->ma x1"]);
+    assert.deepEqual(silenced.staleIgnores.map((e) => e.reason), ["r"]);
+    const wide = report(g, load(yaml(...mods.map((l) => l.replace("'x.b..', 'y..'", "'x.b..'")), "ignore:", "  - { rule: mc, from: 'x..', reason: r }")));
+    // Without y.., mb is only x.b: the cycle is silenced (y.C is now simply unassigned).
+    assert.deepEqual(wide.violations.map(show), ["warning unassigned-class module y.C"]);
+    assert.equal(wide.suppressed, 1);
+    assert.deepEqual(wide.staleIgnores, []);
+  });
+
+  test("an exception for a rule that is off is not called stale", () => {
+    const g = graph(["a.X", "b.Y", "c.U"], [["a.X", "b.Y"]]);
+    const b = load(yaml(...["version: 1", "layers:", "  a: { packages: ['a..'] }", "  b: { packages: ['b..'] }"], "unassigned: { severity: off }", "rules:", "  - { id: d, type: layers, allow: {}, severity: off }", "ignore:", "  - { rule: d, from: 'a..', reason: kept for later }", "  - { rule: unassigned-class, from: 'c..', reason: kept too }"));
+    assert.deepEqual(report(g, b).staleIgnores, []);
+  });
+
   const LAYERS = ["version: 1", "layers:", "  a: { packages: ['a..'] }", "  b: { packages: ['b..'] }"];
 
   test("a class matching two layers is a configuration error naming the selectors and classes", () => {

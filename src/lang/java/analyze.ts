@@ -236,6 +236,8 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
         const resolution: Resolution = ref.enclosed ? { status: "resolved", id: from } : resolveName(ref.name, scope, index);
         const target = record(resolution, path, ref.line, ref.name, ref.weak);
         addEdges(target, [from], ref.kind, ref.line);
+        // Like every reference, a nested annotation type resolves to its top-level node (ADR-0006):
+        // @Outer.Inner marks the type with x.Outer, so a selector names the top-level type.
         if (ref.marker) builder.addMarker(from, target ?? ref.name);
       }
     }

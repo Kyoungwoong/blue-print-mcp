@@ -83,6 +83,7 @@ const SEVERITIES: readonly Severity[] = ["error", "warning", "off"];
 const RULE_TYPES = ["layers", "modules", "forbidden", "no-cycles"] as const;
 const LEVELS: readonly CycleLevel[] = ["class", "package", "module"];
 const SELECTOR_KEYS = ["packages", "annotations", "classNames"] as const;
+const QUALIFIED_NAME = /^[\p{L}\p{N}_$]+(\.[\p{L}\p{N}_$]+)*$/u;
 
 const list = (values: readonly string[]) => values.map((v) => `"${v}"`).join(", ");
 
@@ -168,10 +169,16 @@ function selector(r: Reader, node: unknown, path: string): Selector | undefined 
   const packages = fields.get("packages");
   if (packages) out.packages = r.strings(packages.value, join(path, "packages"), namespacePatternError) ?? [];
   const annotations = fields.get("annotations");
-  if (annotations) out.annotations = r.strings(annotations.value, join(path, "annotations"), (v) => (/[\s*]/.test(v) ? "must be a name or a qualified name" : undefined)) ?? [];
+  if (annotations) {
+    out.annotations = r.strings(annotations.value, join(path, "annotations"), (v) => (QUALIFIED_NAME.test(v) ? undefined : "must be a name or a qualified name, without @ or wildcards")) ?? [];
+  }
   const classNames = fields.get("classNames");
   if (classNames) out.classNames = r.strings(classNames.value, join(path, "classNames"), namePatternError) ?? [];
   if (fields.size === 0) r.problem(node, path, `needs at least one of ${SELECTOR_KEYS.join(", ")}.`);
+  else if ([...fields.values()].every(({ value }) => isSeq(value) && value.items.length === 0)) {
+    // Only empty lists: the selector would quietly match nothing.
+    r.problem(node, path, `needs at least one of ${SELECTOR_KEYS.join(", ")} with a value.`);
+  }
   return out;
 }
 
@@ -180,7 +187,10 @@ function namedSelectors(r: Reader, node: unknown, path: string): NamedSelector[]
   if (!entries) return [];
   const out: NamedSelector[] = [];
   for (const [name, { key, value }] of entries) {
-    if (name === "") continue;
+    if (name === "") {
+      r.problem(key, path, "names must not be empty.");
+      continue;
+    }
     const s = selector(r, value, join(path, name));
     if (s) out.push({ name, selector: s, line: r.lineOf(key) ?? 0 });
   }
@@ -328,7 +338,7 @@ function ignores(r: Reader, node: unknown, ruleIds: readonly string[], cycleRule
       if (!entry) return undefined;
       const value = r.string(entry.value, join(path, name));
       if (value === undefined) return undefined;
-      const error = namespacePatternError(value);
+      const error = value === ".." ? "matches every package; set the rule's severity to off instead" : namespacePatternError(value);
       if (error) r.problem(entry.value, join(path, name), `"${value}" ${error}.`);
       return error ? undefined : value;
     };
@@ -338,7 +348,7 @@ function ignores(r: Reader, node: unknown, ruleIds: readonly string[], cycleRule
       const what = rule === UNASSIGNED_RULE ? "an unassigned class has no target" : "a cycle has no target";
       r.problem(fields.get("to")!.key, join(path, "to"), `cannot be used here: ${what}; match it with from only.`);
     }
-    if (!fields.has("from") && !fields.has("to")) r.problem(item, path, "needs from or to (a package pattern), so it cannot silence a whole rule.");
+    if (!fields.has("from") && !fields.has("to")) r.problem(item, path, "needs from or to (a package pattern) saying which part of the rule it silences.");
     if (rule === undefined || reason === undefined || (from === undefined && to === undefined)) return;
     out.push({ rule, reason, line: r.lineOf(item) ?? 0, ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) });
   });

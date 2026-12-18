@@ -216,8 +216,11 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
     from: entry.from === undefined ? () => true : namespaceMatcher(entry.from),
     to: entry.to === undefined ? () => true : namespaceMatcher(entry.to),
   }));
-  const namespaceOfMember = (v: CycleViolation, member: string) =>
-    v.level === "class" ? nodeOf.get(member)!.namespace : v.level === "package" ? member : undefined;
+  // A module stands for the packages of its classes in scope.
+  const moduleNamespaces = new Map<string, string[]>();
+  for (const [id, mod] of modules?.of ?? []) moduleNamespaces.set(mod, [...(moduleNamespaces.get(mod) ?? []), nodeOf.get(id)!.namespace]);
+  const namespacesOfMember = (v: CycleViolation, member: string): string[] =>
+    v.level === "class" ? [nodeOf.get(member)!.namespace] : v.level === "package" ? [member] : (moduleNamespaces.get(member) ?? []);
   const silenced = (v: Violation) =>
     ignoreMatchers.find(({ entry, from, to }) => {
       if (entry.rule !== v.rule) return false;
@@ -225,10 +228,7 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
         case "unassigned":
           return from(v.namespace);
         case "cycle":
-          return v.members.every((m) => {
-            const ns = namespaceOfMember(v, m);
-            return ns !== undefined && from(ns);
-          });
+          return v.members.every((m) => namespacesOfMember(v, m).every((ns) => from(ns)));
         default:
           return from(nodeOf.get(v.from)!.namespace) && to(nodeOf.get(v.to)!.namespace);
       }
@@ -243,6 +243,7 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
     } else kept.push(v);
   }
 
+  const severityOf = (id: string) => (id === UNASSIGNED_RULE ? unassignedSeverity : blueprint.rules.find((r) => r.id === id)?.severity);
   const rank = (v: Violation) => (v.rule === UNASSIGNED_RULE ? blueprint.rules.length : order.get(v.rule)!);
   const subject = (v: Violation) =>
     v.kind === "cycle" ? v.members.join("\u0000") : v.kind === "unassigned" ? `${v.axis}\u0000${v.type}` : `${v.from}\u0000${v.to}`;
@@ -262,7 +263,8 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
       scope: { inScope: scoped.length, outOfScope: sources.length - scoped.length },
       coverage,
       suppressed,
-      staleIgnores: blueprint.ignore.filter((e) => hits.get(e) === 0),
+      // An exception for a rule that is off waits for the rule to come back; it is not stale.
+      staleIgnores: blueprint.ignore.filter((e) => hits.get(e) === 0 && severityOf(e.rule) !== "off"),
     },
   };
 }
