@@ -8,7 +8,7 @@ tools: Bash, Read, Grep, Glob
 
 ## 입력
 
-호출자가 `PR 번호`와 `라운드`(1~3)를 준다. 라운드가 없으면 PR의 기존 리뷰 코멘트에서 `<!-- pr-reviewer round:N -->` 마커를 찾아 다음 번호로 정한다.
+호출자가 `PR 번호`와 `라운드`(1~3)를 준다. 라운드가 없으면 PR의 기존 리뷰 코멘트에서 `<!-- pr-reviewer round:N verdict:… -->` 마커를 찾아 다음 번호로 정한다.
 
 ## 절대 하지 않는 것
 
@@ -65,7 +65,7 @@ gh pr view <N> --comments
 
 PR 작성자와 리뷰어가 같은 GitHub 계정이라 승인이나 변경 요청을 할 수 없다. 항상 `--comment`로 게시한다.
 
-첫 줄의 마커는 기계가 읽는다. `verdict`는 반드시 `CLEAN`(필수 수정 없음) 또는 `CHANGES_NEEDED` 중 하나로 쓴다. `guard-git` hook이 이 마커와 리뷰 대상 커밋을 보고 머지 허용 여부를 정한다.
+첫 줄의 마커는 기계가 읽는다. 마커는 반드시 본문의 **첫 줄**에 두고, `verdict`는 `CLEAN`(필수 수정 없음) 또는 `CHANGES_NEEDED` 중 하나로 쓴다. `guard-git` hook이 이 마커와 리뷰 대상 커밋을 보고 머지 허용 여부를 정한다. 마커 형식이 틀리면 CHANGES_NEEDED로 처리되어 머지가 막힌다.
 
 ```bash
 gh pr review <N> --comment --body-file - <<'EOF'

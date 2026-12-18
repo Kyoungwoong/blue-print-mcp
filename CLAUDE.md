@@ -34,13 +34,13 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 - **리뷰어가 CLEAN(필수 수정 없음)을 주면 그 라운드에서 끝내고 squash 머지한다.** 3라운드는 상한일 뿐 매번 채우지 않는다.
 - 3라운드 뒤에도 필수 수정이 남으면 머지하지 않고 사용자에게 넘긴다.
 - 리뷰 결과는 PR 코멘트로 남긴다. 같은 계정이라 승인·변경 요청은 불가하므로 `--comment`로 게시하고, 첫 줄 마커 `<!-- pr-reviewer round:N verdict:CLEAN|CHANGES_NEEDED -->`로 판정을 기록한다.
-- 머지는 `guard-git` hook이 확인한다: 최신 리뷰가 CLEAN이고 그 리뷰가 PR의 현재 head 커밋을 대상으로 했을 때만 허용된다.
+- 머지는 `guard-git` hook이 확인한다: `Kyoungwoong` 계정의 최신 `pr-reviewer` 리뷰가 CLEAN이고 그 리뷰가 PR의 현재 head 커밋을 대상으로 했을 때만, `gh pr merge <번호> --squash --match-head-commit <sha>` 형태로 허용된다. 다른 계정의 리뷰는 무시한다.
 
 ## 커밋 작성자
 
 - 이 저장소의 커밋 작성자는 **`Kyoungwoong <43193280+Kyoungwoong@users.noreply.github.com>`만** 허용한다. 전역 git 설정(회사 계정 등)이 섞이지 않도록 저장소 로컬 설정을 쓴다:
   `git config --local user.name "Kyoungwoong" && git config --local user.email "43193280+Kyoungwoong@users.noreply.github.com"`
-- `--author`, `-c user.name=…`, `GIT_AUTHOR_*` 같은 작성자 덮어쓰기는 금지한다. `guard-git` hook이 막는다.
+- `--author`, `-c user.*`/`author.*`/`committer.*`, `GIT_AUTHOR_*` 같은 작성자 덮어쓰기는 금지한다. `guard-git` hook이 `git var GIT_AUTHOR_IDENT`/`GIT_COMMITTER_IDENT`로 git이 실제로 쓸 작성자·커미터를 확인해 막는다.
 
 ## 컨벤션
 
@@ -51,6 +51,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 ## 하네스 (`.claude/`)
 
 - `hooks/guard-git.mjs` + `hooks/lib/git-policy.mjs`: main에서의 commit·merge·cherry-pick·revert, main으로의 push(`--all`/`--mirror` 포함), 다른 작성자로의 커밋, CLEAN 리뷰 없는 `gh pr merge`를 차단한다. 판정 로직은 `lib/git-policy.mjs`의 순수 함수다. 실수 방지용이며 보안 경계는 아니다.
+  - 이 hook은 모든 Bash 호출에 걸리고 `onFailure: block`이다. hook 자체가 깨지면(문법 오류, 시간 초과) **모든 Bash 명령이 막힌다.** 이때는 Bash가 아닌 Edit 도구로 hook을 고치거나(Edit은 이 hook의 대상이 아니다), 사용자가 `.claude/settings.json`에서 해당 hook 항목을 잠시 빼서 복구한다.
 - `hooks/guard-adr.mjs`: `Accepted` ADR을 수정하려 하면 사용자 확인을 요청한다.
 - `hooks/post-edit-check.mjs`: 파일 수정 후 자동 검사.
   - ADR 파일 → `docs/adr/README.md` 목록에 등록됐는지 확인

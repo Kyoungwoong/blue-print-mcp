@@ -38,8 +38,9 @@ description: blue-print-mcp의 작업을 브랜치 → PR → 리뷰 → 머지�
 
 ## 5. 머지
 
-- `gh pr merge <번호> --squash --delete-branch`
-- `guard-git` hook이 머지 직전에 확인한다: 최신 `pr-reviewer` 리뷰가 `verdict:CLEAN`이고, 그 리뷰가 PR의 **현재 head 커밋**을 대상으로 했는지. CLEAN 이후 커밋을 push했다면 다시 리뷰를 받아야 한다.
+- `gh pr merge <번호> --squash --delete-branch --match-head-commit <리뷰한 head sha>`
+  - head sha는 `gh pr view <번호> --json headRefOid -q .headRefOid`로 얻는다. `--match-head-commit`은 확인과 머지 사이에 새 커밋이 push되면 머지를 실패시킨다.
+- `guard-git` hook이 머지 직전에 확인한다: `Kyoungwoong` 계정이 남긴 최신 `pr-reviewer` 리뷰(제출 시각 기준)가 `verdict:CLEAN`이고, 그 리뷰가 PR의 **현재 head 커밋**을 대상으로 했는지. CLEAN 이후 커밋을 push했다면 다시 리뷰를 받아야 한다. PR 번호 생략과 `--repo`는 허용하지 않는다.
 - 머지 후 `git switch main && git pull`로 로컬 main을 맞춘다.
 
 ## 6. 보고
