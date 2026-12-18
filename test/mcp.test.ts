@@ -55,6 +55,7 @@ describe("MCP adapter", () => {
     const schema = tool.inputSchema as { properties: Record<string, { type?: string; enum?: string[]; minimum?: number; maximum?: number }>; required?: string[] };
     assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "namespaces", "section"]);
     assert.deepEqual(schema.required ?? [], []);
+    assert.equal((schema as { additionalProperties?: unknown }).additionalProperties, false);
     assert.deepEqual(schema.properties.section?.enum, ["all", "cycles", "dependencies"]);
     assert.equal(schema.properties.budget?.minimum, 5000);
     assert.equal(schema.properties.budget?.maximum, 40000);
@@ -111,6 +112,16 @@ describe("MCP adapter", () => {
     assert.equal(analyses, 0);
   });
 
+  test("an unknown argument name is rejected, so a typo cannot silently widen the result", async () => {
+    let analyses = 0;
+    const { client, close } = await connect({ analyze: async () => { analyses++; return bigGraph(); } });
+    const result = await client.callTool({ name: "get_dependency_graph", arguments: { namespace: ["p1"] } });
+    await close();
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /namespace/);
+    assert.equal(analyses, 0);
+  });
+
   test("a failed analysis is an error the model can act on; the stack goes to the log only", async () => {
     const logs: string[] = [];
     const { client, close } = await connect({
@@ -133,16 +144,24 @@ describe("MCP adapter", () => {
 });
 
 describe("dependency direction (ADR-0008)", () => {
-  test("the engine and the Java adapter import neither the MCP SDK nor zod", () => {
-    const offenders: string[] = [];
-    for (const dir of ["src/core", "src/lang"]) {
-      for (const file of readdirSync(join(repo, dir), { recursive: true, encoding: "utf8" })) {
-        if (!file.endsWith(".ts")) continue;
-        const source = readFileSync(join(repo, dir, file), "utf8");
-        if (/from\s+["'](@modelcontextprotocol\/|zod)|\.\.\/mcp\//.test(source)) offenders.push(`${dir}/${file}`);
-      }
+  // Everything under src/ except src/mcp/ is the engine and its public API.
+  const engineFiles = () =>
+    readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
+      .map((file) => file.replaceAll("\\", "/"))
+      .filter((file) => file.endsWith(".ts") && !file.startsWith("mcp/"));
+  const importsAdapter = (source: string) => /from\s+["'](@modelcontextprotocol\/|zod(\/|["']))|from\s+["'](\.{1,2}\/)+mcp\//.test(source);
+
+  test("nothing outside src/mcp/ imports the MCP SDK, zod or the adapter", () => {
+    const files = engineFiles();
+    assert.ok(files.includes("index.ts") && files.includes("project.ts") && files.some((f) => f.startsWith("core/")));
+    assert.deepEqual(files.filter((file) => importsAdapter(readFileSync(join(repo, "src", file), "utf8"))), []);
+  });
+
+  test("the import check catches every form it is meant to", () => {
+    for (const source of ['import { McpServer } from "@modelcontextprotocol/server";', 'import * as z from "zod";', 'import * as z from "zod/v4";', 'export * from "./mcp/server.ts";', 'import { x } from "../mcp/server.ts";', 'import { x } from "../../mcp/main.ts";']) {
+      assert.equal(importsAdapter(source), true, source);
     }
-    assert.deepEqual(offenders, []);
+    for (const source of ['import { x } from "./core/graph.ts";', 'import { zodiac } from "./zodiac.ts";']) assert.equal(importsAdapter(source), false, source);
   });
 });
 
@@ -162,6 +181,16 @@ describe("stdio entry point", () => {
     const result = await client.callTool({ name: "get_dependency_graph", arguments: { section: "cycles" } });
     assert.equal(result.isError ?? false, false);
     assert.equal(textOf(result), renderDependencyGraph(await analyzeJavaProject(fixture("cycles")), { query: { section: "cycles" } }).text);
+  });
+
+  // Lines that are not JSON at all the SDK skips by design; JSON that is not a message reaches onerror.
+  test("a line that is not a protocol message is reported on stderr, not dropped", () => {
+    const run = spawnSync(process.execPath, [main, fixture("cycles")], { encoding: "utf8", input: '{"hello":1}\n', timeout: 20000 });
+    assert.equal(run.status, 0);
+    assert.equal(run.stdout, "");
+    const lines = run.stderr.trimEnd().split("\n");
+    assert.equal(lines.length, 2, run.stderr);
+    assert.match(lines[1]!, /^blue-print-mcp: transport error: /);
   });
 
   test("refuses to start on a path that is not a directory", () => {
