@@ -20,3 +20,26 @@ export type { SourceFile } from "./lang/java/analyze.ts";
 export { JAVA_LANG_BASELINE } from "./lang/java/java-lang.ts";
 export { analyzeJavaProject, collectJavaSources, DEFAULT_BUILD_OUTPUT_DIRS, DEFAULT_EXCLUDED_DIRS } from "./project.ts";
 export type { CollectOptions } from "./project.ts";
+export { canonicalParams, decodeCursor, encodeCursor, MAX_PARAMS_BYTES } from "./core/output/cursor.ts";
+export type { CursorState } from "./core/output/cursor.ts";
+export {
+  budgetError,
+  DEFAULT_BUDGET,
+  LIMITS,
+  MAX_BUDGET,
+  MIN_BUDGET,
+  renderDocument,
+  renderError,
+  renderItem,
+} from "./core/output/render.ts";
+export type {
+  ErrorReport,
+  OutputDocument,
+  OutputGroup,
+  OutputItem,
+  OutputResult,
+  OutputSection,
+  OutputSummary,
+} from "./core/output/render.ts";
+export { renderDependencyGraph } from "./core/output/graph-view.ts";
+export type { GraphOutputOptions, GraphQuery, GraphSection } from "./core/output/graph-view.ts";
