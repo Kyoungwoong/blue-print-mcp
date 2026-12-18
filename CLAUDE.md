@@ -29,7 +29,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 - `src/core/rules/`: 규칙 엔진(ADR-0003, ADR-0009). `config.ts`가 `blueprint.yml`을 `yaml`로 읽어 줄·키 경로가 붙은 문제를 모두 모으고, `pattern.ts`가 패키지·이름·경로 패턴을, `engine.ts`가 그래프 위에서 4종 규칙·unassigned·ignore를 판정해 정렬된 데이터를 낸다. 레이어의 `annotations`는 노드의 `markers`(타입 선언 자체의 어노테이션)와 비교한다.
 - `src/lang/java/`: Java 어댑터. web-tree-sitter 파싱(`parser.ts`, 트리는 이 파일 밖으로 나가지 않음), 사실 추출(`extract.ts`), 이름 해석과 그래프 생성(`analyze.ts`).
 - `src/project.ts`: 디렉터리에서 `.java`만 모아 분석. `src/index.ts`: 공개 API.
-- `src/mcp/`: MCP 어댑터(ADR-0008). `server.ts`가 도구를 등록하고 출력 계층의 `{ ok, text }`를 MCP 결과로 바꾸며, `main.ts`가 시작 인자로 받은 루트 하나를 stdio로 서비스한다. MCP SDK와 zod는 이 디렉터리에서만 쓴다(`test/mcp.test.ts`가 의존 방향을 검사).
+- `src/mcp/`: MCP 어댑터(ADR-0008). `server.ts`가 도구를 등록하고 출력 계층의 `{ ok, text }`를 MCP 결과로 바꾸며, `main.ts`가 시작 인자로 받은 루트 하나를 stdio로 서비스한다(전송 오류는 `log.ts`가 한 줄·길이 상한으로 stderr에 남긴다). MCP SDK와 zod는 이 디렉터리에서만 쓴다(`test/mcp.test.ts`가 의존 방향을 검사).
 - `grammars/`: 저장소에 포함한 문법 `.wasm` (ADR-0004). 갱신은 `npm run grammar:update -- <버전>`.
 - `npm test`(엔진, Node의 TS 실행), `npm run typecheck`, `npm run build`, `npm run test:hooks`.
 - `npm run bench`: `bench/projects.local.json`(gitignore)에 적은 로컬 프로젝트로 벤치마크 (ADR-0005). 출력과 문서에는 A·B·C로만 적는다.

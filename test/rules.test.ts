@@ -249,6 +249,55 @@ describe("blueprint.yml loading (ADR-0009)", () => {
     );
   });
 
+  test("a rejected layer name or selector does not cascade into undeclared-name problems", () => {
+    assert.deepEqual(
+      problems(
+        parseBlueprint(
+          yaml(
+            "version: 1",
+            "layers:",
+            "  'web ui': { packages: ['a..'] }",
+            "  core: { packages: [] }",
+            "rules:",
+            "  - { id: d, type: layers, allow: { 'web ui': [core] } }",
+            "  - { id: f, type: forbidden, from: { layer: core }, to: { packages: ['x..'] } }",
+          ),
+        ),
+      ),
+      ["3 layers.web ui: names must not contain whitespace.", "4 layers.core: needs at least one of packages, annotations, classNames with a value."],
+    );
+    // Layers alone are something to check; a rejected one is not "nothing declared".
+    assert.deepEqual(problems(parseBlueprint(yaml("version: 1", "layers:", "  'web ui': { packages: ['a..'] }"))), ["3 layers.web ui: names must not contain whitespace."]);
+  });
+
+  test("an exception that matches everything: told once, and what to narrow", () => {
+    assert.deepEqual(
+      problems(
+        parseBlueprint(
+          yaml(
+            "version: 1",
+            "layers:",
+            "  a: { packages: ['a..'] }",
+            "rules:",
+            "  - { id: d, type: layers, allow: {} }",
+            "  - { id: c, type: no-cycles, level: package }",
+            "ignore:",
+            "  - { rule: d, from: '..', to: 'b...', reason: r }",
+            "  - { rule: d, from: 'a...', to: '..', reason: r }",
+            "  - { rule: c, from: '..', reason: r }",
+            "  - { rule: unassigned-class, from: '..', reason: r }",
+          ),
+        ),
+      ),
+      [
+        '8 ignore[0].to: "b..." has an empty segment (use ".." for any segments, "." between names).',
+        '9 ignore[1].from: "a..." has an empty segment (use ".." for any segments, "." between names).',
+        "10 ignore[2]: matches everything the rule reports; narrow from to the packages the exception is for.",
+        "11 ignore[3]: matches everything the rule reports; narrow from to the packages the exception is for.",
+      ],
+    );
+  });
+
   test("selectors and exceptions that could never match, or would match everything", () => {
     assert.deepEqual(
       problems(
