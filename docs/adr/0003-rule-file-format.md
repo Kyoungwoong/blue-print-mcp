@@ -1,6 +1,6 @@
 # ADR-0003: 아키텍처 규칙 파일 형식 (`blueprint.yml`)
 
-- **상태:** Proposed
+- **상태:** Accepted
 - **날짜:** 2026-12-18
 
 ## 맥락 (Context)
@@ -66,6 +66,10 @@ layers:
     packages: ["..repository..", "..infra.."]
     classNames: ["*RepositoryImpl"]
 
+# 어느 레이어·모듈에도 속하지 않는 프로젝트 클래스를 어떻게 보고할지
+unassigned:
+  severity: warning                    # off | warning | error
+
 # ── 모듈: 비즈니스 경계 ────────────────────────────
 modules:
   order:   { packages: ["com.example.shop.order.."] }
@@ -117,6 +121,28 @@ ignore:
     reason: 레거시 패키지. 2027 Q1 리팩터링 예정
 ```
 
+### 클래스 → 레이어·모듈 매핑 규칙
+
+레이어와 모듈 각 축에서 프로젝트 클래스(`sourceRoots` 안의 클래스)는 다음 셋 중 하나가 된다. JDK나 외부 라이브러리 클래스는 매핑 대상이 아니며, `forbidden` 규칙의 `to`로만 다룬다.
+
+| 매칭 결과 | 처리 |
+|---|---|
+| 정확히 1개 | 정상 |
+| 2개 이상 | **설정 오류.** 분석을 시작하지 않고, 겹치는 selector와 해당 클래스를 보고한다 |
+| 0개 | **unassigned.** `unassigned.severity`(기본 `warning`)로 보고한다 |
+
+**여러 개에 매칭되면 설정 오류로 보는 이유:** 선언 순서 우선 같은 암묵적 규칙을 두면, 같은 코드가 설정 파일의 순서에 따라 다르게 판정된다. 사람도 AI도 규칙 파일만 읽고 결과를 예측할 수 있어야 한다.
+
+**속하지 않은 클래스를 조용히 무시하지 않는 이유:** 무시하면 **규칙을 우회하는 구멍**이 생긴다. AI가 `order.helper` 같은 새 패키지를 만들고 그 안에서 Repository를 호출하면, 어느 레이어에도 속하지 않으니 `layers` 규칙에 걸리지 않는다. 바이브 코딩에서 가장 흔하게 일어날 일이 바로 "아무 레이어에도 없는 새 패키지 만들기"다.
+
+동작 방식:
+
+- unassigned 클래스에서 나가거나 들어오는 간선은 `layers` / `modules` 규칙으로 판정하지 않는다. 판정할 근거가 없기 때문이다. 대신 클래스 자체가 `unassigned-class` 위반으로 보고된다.
+- `forbidden`, `no-cycles`는 레이어·모듈 소속과 무관하게 계속 적용된다.
+- `util`, `common`, `config` 같은 공용 패키지는 `shared` 레이어처럼 **명시적으로 선언**하도록 유도한다. 결과에 "이 패키지를 레이어로 선언하라"는 힌트를 함께 담는다.
+- `analyze_architecture`는 **레이어 커버리지**(레이어에 매핑된 클래스 비율)를 지표로 보여준다.
+- 도입 초기에는 `off`나 `warning`으로 시작하고, 정리가 끝나면 `error`로 올리는 점진 도입이 가능하다.
+
 ### 패키지 패턴 문법
 
 Java 개발자에게 익숙한 ArchUnit 스타일을 따른다.
@@ -161,11 +187,14 @@ Java 개발자에게 익숙한 ArchUnit 스타일을 따른다.
 - `check_document_drift`(Phase 5)의 비교 대상으로 이 파일을 "기계가 읽을 수 있는 설계 문서"로 활용할 수 있다.
 - 표현력에 한계가 있다. "Service는 Service를 2단계 이상 호출하지 않는다" 같은 규칙은 표현할 수 없고, MVP 범위 밖으로 둔다.
 
-## 미결정 사항 (Open Questions)
+## 해결한 질문
 
-1. **한 클래스가 여러 레이어에 매칭되면?** 설정 오류로 보고(엄격) vs 먼저 선언된 레이어 우선(관대). 엄격 쪽으로 기운다.
-2. **어느 레이어에도 속하지 않는 클래스는?** 무시 / 경고 / `unassigned` 레이어로 취급. 설정 옵션으로 둘지 검토한다.
-3. **selector 안의 AND 조건**: "`..service..` 패키지이면서 `@Service`인 클래스" 같은 조건이 필요한가?
-4. **Baseline(위반 동결)**: 기존 위반을 `blueprint-baseline.json`에 동결하고 **새 위반만** 보고하는 기능. 레거시 도입에 필수이며 ArchUnit의 FreezingArchRule과 같은 개념이다. Phase 3 전후에 별도 ADR로 결정한다.
-5. **테스트 코드 포함 여부**: `src/test/java`를 별도 규칙 세트로 다룰지.
-6. **멀티 모듈 Gradle/Maven 프로젝트**: 빌드 모듈 경계를 `modules`에 자동으로 반영할지.
+1. **한 클래스가 여러 레이어에 매칭되면?** → 설정 오류 (위 "매핑 규칙" 참고)
+2. **어느 레이어에도 속하지 않는 클래스는?** → `unassigned` 위반으로 보고, 기본 `warning` (위 "매핑 규칙" 참고)
+
+## 미결정 사항 (이후 ADR로 결정)
+
+1. **selector 안의 AND 조건**: "`..service..` 패키지이면서 `@Service`인 클래스" 같은 조건이 필요한가?
+2. **Baseline(위반 동결)**: 기존 위반을 `blueprint-baseline.json`에 동결하고 **새 위반만** 보고하는 기능. 레거시 도입에 필수이며 ArchUnit의 FreezingArchRule과 같은 개념이다. Phase 3 전후에 별도 ADR로 결정한다.
+3. **테스트 코드 포함 여부**: `src/test/java`를 별도 규칙 세트로 다룰지.
+4. **멀티 모듈 Gradle/Maven 프로젝트**: 빌드 모듈 경계를 `modules`에 자동으로 반영할지.

@@ -6,7 +6,7 @@
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | 설계 결정을 ADR로 기록한다 | Accepted |
 | [0002](0002-java-target-typescript-implementation.md) | 분석 대상은 Java, 구현 언어는 TypeScript | Accepted |
-| [0003](0003-rule-file-format.md) | 아키텍처 규칙 파일 형식 (`blueprint.yml`) | Proposed |
+| [0003](0003-rule-file-format.md) | 아키텍처 규칙 파일 형식 (`blueprint.yml`) | Accepted |
 
 ## 작성 예정
 
