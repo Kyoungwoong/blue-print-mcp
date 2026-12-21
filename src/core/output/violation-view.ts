@@ -2,9 +2,10 @@
 // rule, then by what the fix is about (a layer or module pair, a package pair, a cycle, a package of
 // unassigned classes), then one violating edge, cycle edge or class per item.
 import type { DependencyGraph } from "../graph.ts";
+import { applyBaseline, BASELINE_FILE, type BaselineApplication, type BaselineEntry, type BaselineResult, describeEntry } from "../rules/baseline.ts";
 import type { Blueprint, ConfigProblem, IgnoreEntry } from "../rules/config.ts";
 import { UNASSIGNED_RULE } from "../rules/config.ts";
-import { checkRules, type CycleViolation, type DependencyViolation, type RuleReport, type UnassignedViolation, type Violation } from "../rules/engine.ts";
+import { checkRules, type CycleEdge, type CycleViolation, type DependencyViolation, type RuleReport, type UnassignedViolation, type Violation } from "../rules/engine.ts";
 import { namespaceMatcher, namespacePatternError } from "../rules/pattern.ts";
 import {
   byList,
@@ -27,6 +28,9 @@ import { clip } from "./text.ts";
 
 export type SeverityFilter = "error" | "warning";
 const SEVERITIES: readonly SeverityFilter[] = ["error", "warning"];
+/** With a baseline (ADR-0016): only the new violations (default), or the frozen ones too. */
+export type BaselineMode = "new" | "all";
+const BASELINE_MODES: readonly BaselineMode[] = ["new", "all"];
 
 export interface ViolationQuery {
   /** Only these rule ids ("unassigned-class" included). Empty means all. */
@@ -35,18 +39,23 @@ export interface ViolationQuery {
   severity?: SeverityFilter;
   /** ADR-0003 package patterns ("" is the default package): by the package of the side to fix. */
   namespaces?: readonly string[];
+  /** With a baseline: "new" (default) shows only new violations, "all" the frozen ones too, marked. */
+  baseline?: BaselineMode;
 }
 
 export interface ViolationOutputOptions {
   query?: ViolationQuery;
   budget?: number;
   cursor?: string;
+  /** The root's blueprint-baseline.json, when there is one (ADR-0016). */
+  baseline?: BaselineResult;
 }
 
 interface EffectiveQuery {
   rules: string[];
   severity: SeverityFilter | "all";
   namespaces: string[];
+  baseline: BaselineMode;
 }
 
 /** The blueprint file, as problems name it. */
@@ -68,6 +77,9 @@ function validate(query: ViolationQuery): OutputResult | undefined {
   if (query.namespaces !== undefined && !isList(query.namespaces)) {
     return invalidParameter("namespaces must be a list of package patterns.", 'Call again with namespaces like ["com.shop.order.."], or omit it.');
   }
+  if (query.baseline !== undefined && !BASELINE_MODES.includes(query.baseline)) {
+    return invalidParameter(`baseline must be one of ${BASELINE_MODES.join(", ")}, got ${quote(String(query.baseline))}.`, 'Call again with baseline="all" to see frozen violations too, or omit it.');
+  }
   for (const pattern of query.namespaces ?? []) {
     const error = pattern === "" ? undefined : namespacePatternError(pattern);
     if (error) return invalidParameter(`namespaces has an invalid pattern ${quote(pattern)}: it ${error}.`, 'Call again with package patterns like "com.shop.order.." ("" is the default package).');
@@ -79,10 +91,16 @@ const normalize = (query: ViolationQuery): EffectiveQuery => ({
   rules: [...new Set(query.rules ?? [])].sort(byString),
   severity: query.severity ?? "all",
   namespaces: [...new Set(query.namespaces ?? [])].sort(byString),
+  baseline: query.baseline ?? "new",
 });
-// "all" is the default, not a value the tool takes: left out, so a cursor's parameters validate like explicit ones.
+// Defaults ("all" severities, "new" violations) are left out, so a cursor's parameters validate like explicit ones.
 const serialize = (q: EffectiveQuery) =>
-  canonicalParams({ namespaces: q.namespaces, rules: q.rules, ...(q.severity !== "all" ? { severity: q.severity } : {}) });
+  canonicalParams({
+    namespaces: q.namespaces,
+    rules: q.rules,
+    ...(q.severity !== "all" ? { severity: q.severity } : {}),
+    ...(q.baseline !== "new" ? { baseline: q.baseline } : {}),
+  });
 
 const CODEC: QueryCodec<ViolationQuery, EffectiveQuery> = {
   validate,
@@ -91,8 +109,9 @@ const CODEC: QueryCodec<ViolationQuery, EffectiveQuery> = {
   conflicts: (query, explicit, stored) =>
     (query.rules !== undefined && byList(explicit.rules, stored.rules) !== 0) ||
     (query.severity !== undefined && explicit.severity !== stored.severity) ||
-    (query.namespaces !== undefined && byList(explicit.namespaces, stored.namespaces) !== 0),
-  names: "rules, severity and namespaces",
+    (query.namespaces !== undefined && byList(explicit.namespaces, stored.namespaces) !== 0) ||
+    (query.baseline !== undefined && explicit.baseline !== stored.baseline),
+  names: "rules, severity, namespaces and baseline",
   shorten: "fewer rules or namespaces",
 };
 
@@ -103,6 +122,7 @@ function narrowing(current: EffectiveQuery, target: EffectiveQuery): string | un
   if (byList(current.rules, target.rules) !== 0) parts.push(`rules=${JSON.stringify(target.rules)}`);
   if (current.severity !== target.severity) parts.push(`severity=${quote(target.severity)}`);
   if (byList(current.namespaces, target.namespaces) !== 0) parts.push(`namespaces=${JSON.stringify(target.namespaces)}`);
+  if (current.baseline !== target.baseline) parts.push(`baseline=${quote(target.baseline)}`);
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
@@ -129,7 +149,23 @@ interface RankedGroup {
   tie: number;
 }
 
-function dependencySections(violations: readonly DependencyViolation[], nodeOf: ReadonlyMap<string, { namespace: string }>): OutputSection[] {
+/**
+ * How the baseline marks what is shown (ADR-0016): frozen violations when they are listed too, and
+ * the new edges of a cycle that is only partly frozen.
+ */
+export interface BaselineMarks {
+  frozen: (v: Violation) => boolean;
+  newEdge: (v: CycleViolation, e: Pick<CycleEdge, "from" | "to">) => boolean;
+}
+
+const FROZEN = " (frozen)";
+const NEW_EDGE = " (new)";
+const marked = (item: OutputItem, mark: string): OutputItem => (mark ? { ...item, label: item.label + mark } : item);
+const frozenCount = (violations: readonly Violation[], marks: BaselineMarks | undefined) => (marks ? violations.filter(marks.frozen).length : 0);
+const frozenSuffix = (n: number) => (n > 0 ? `, ${n} frozen` : "");
+const frozenParen = (n: number) => (n > 0 ? ` (${n} frozen)` : "");
+
+function dependencySections(violations: readonly DependencyViolation[], nodeOf: ReadonlyMap<string, { namespace: string }>, marks: BaselineMarks | undefined): OutputSection[] {
   const bySection = new Map<string, { head: string; items: { v: DependencyViolation; item: OutputItem }[] }>();
   for (const v of violations) {
     let key: string;
@@ -147,6 +183,7 @@ function dependencySections(violations: readonly DependencyViolation[], nodeOf: 
           : `${v.fromGroup} -> ${v.toGroup} (allowed: ${allowedList(v.allowed)})`;
       item = edgeItem(v.dependency, v.from, v.to);
     }
+    item = marked(item, marks?.frozen(v) ? FROZEN : "");
     const section = bySection.get(key) ?? { head, items: [] };
     section.items.push({ v, item });
     bySection.set(key, section);
@@ -158,18 +195,25 @@ function dependencySections(violations: readonly DependencyViolation[], nodeOf: 
 
 const CYCLE_NOUN = { class: "type", package: "package", module: "module" } as const;
 
-function cycleSections(violations: readonly CycleViolation[]): OutputSection[] {
+function cycleSections(violations: readonly CycleViolation[], marks: BaselineMarks | undefined): OutputSection[] {
   return [...violations]
     .sort((a, b) => b.members.length - a.members.length || byList(a.members, b.members))
     .map((v) => {
       const name = v.level === "package" ? show : (id: string) => id;
+      const frozen = marks?.frozen(v) ?? false;
+      // A cycle frozen whole is marked once; one partly frozen marks the edges it gained.
+      const added = marks && !frozen ? v.edges.filter((e) => marks.newEdge(v, e)).length : 0;
+      const partly = added > 0 && added < v.edges.length;
       return {
-        head: `${plural(v.members.length, CYCLE_NOUN[v.level])}: ${v.example.map(name).join(" -> ")}`,
+        head:
+          `${plural(v.members.length, CYCLE_NOUN[v.level])}: ${v.example.map(name).join(" -> ")}` +
+          (frozen ? FROZEN : partly ? ` (${plural(added, "new edge")} since the baseline)` : ""),
         items: v.edges.map((e) => {
-          if (v.level !== "class") return { label: `${name(e.from)} -> ${name(e.to)} (${plural(e.typeEdges, "type edge")})` };
+          const mark = partly && marks!.newEdge(v, e) ? NEW_EDGE : "";
+          if (v.level !== "class") return { label: `${name(e.from)} -> ${name(e.to)} (${plural(e.typeEdges, "type edge")})${mark}` };
           const locations = e.locations ?? [];
           return {
-            label: `${e.from} -> ${e.to}${e.count > 1 ? ` x${e.count}` : ""}`,
+            label: `${e.from} -> ${e.to}${e.count > 1 ? ` x${e.count}` : ""}${mark}`,
             locations: locations.map((l, i) => (i > 0 && locations[i - 1]!.file === l.file ? `:${l.line}` : `${l.file}:${l.line}`)),
           };
         }),
@@ -177,8 +221,9 @@ function cycleSections(violations: readonly CycleViolation[]): OutputSection[] {
     });
 }
 
-function unassignedSections(violations: readonly UnassignedViolation[], axis: string): OutputSection[] {
+function unassignedSections(violations: readonly UnassignedViolation[], axis: string, marks: BaselineMarks | undefined): OutputSection[] {
   const byNamespace = new Map<string, string[]>();
+  const frozen = new Set(marks ? violations.filter(marks.frozen).map((v) => v.type) : []);
   for (const v of violations) byNamespace.set(v.namespace, [...(byNamespace.get(v.namespace) ?? []), v.type]);
   return [...byNamespace]
     .sort(([a, ta], [b, tb]) => tb.length - ta.length || byString(a, b))
@@ -187,7 +232,7 @@ function unassignedSections(violations: readonly UnassignedViolation[], axis: st
       const hint = ns === "" ? `declare ${them} in a ${axis} with classNames` : `declare ${them} in a ${axis}, e.g. packages: ${JSON.stringify([`${ns}..`])}`;
       return {
         head: `${show(ns)}: ${CLASSES(types.length)}; ${hint}`,
-        items: [...types].sort(byString).map((t) => ({ label: local(t, ns) })),
+        items: [...types].sort(byString).map((t) => ({ label: local(t, ns) + (frozen.has(t) ? FROZEN : "") })),
       };
     });
 }
@@ -210,11 +255,32 @@ function staleGroup(entries: readonly IgnoreEntry[]): OutputGroup {
   };
 }
 
+function staleBaselineGroup(entries: readonly BaselineEntry[]): OutputGroup {
+  const one = entries.length === 1;
+  return {
+    name: "stale baseline entries",
+    head:
+      `stale baseline entries: ${plural(entries.length, "entry", "entries")} in ${BASELINE_FILE} ${one ? "matches" : "match"} no violation (fixed, or its rule changed). ` +
+      `Tell the user: running the baseline command again drops ${one ? "it" : "them"}, and freezes every new violation too.`,
+    sections: [{ head: `${BASELINE_FILE} entries that matched no violation`, items: entries.map((e) => ({ label: describeEntry(e) })) }],
+  };
+}
+
+/** Frozen and stale counts, and the marks, of a usable baseline; or the line saying why it is not used. */
+export type BaselineState = { applied: BaselineApplication } | { unusable: string };
+
+/** The baseline as the rule outputs use it (ADR-0016). Absent when there is no file. */
+export function baselineState(report: RuleReport, baseline: BaselineResult | undefined): BaselineState | undefined {
+  if (!baseline) return undefined;
+  if (!baseline.ok) return { unusable: `${BASELINE_FILE} is not used (${clip(baseline.problem, 150)}), so existing violations are shown too.` };
+  return { applied: applyBaseline(report, baseline.entries) };
+}
+
 /**
  * One group per rule (per axis for unassigned classes), ranked: errors first, declared rules before
  * unassigned classes, then by related types, then declaration order. Also used by the hook report (ADR-0014).
  */
-export function ruleGroups(graph: DependencyGraph, report: RuleReport, selected: readonly Violation[]): { group: OutputGroup; rule: string }[] {
+export function ruleGroups(graph: DependencyGraph, report: RuleReport, selected: readonly Violation[], marks?: BaselineMarks): { group: OutputGroup; rule: string }[] {
   const nodeOf = new Map(graph.nodes.map((n) => [n.id, n]));
   const declared = new Map(report.rules.map((r, i) => [r.id, { summary: r, index: i }]));
   const byGroup = new Map<string, Violation[]>();
@@ -236,8 +302,8 @@ export function ruleGroups(graph: DependencyGraph, report: RuleReport, selected:
       const total = coverage ? coverage.assigned + coverage.unassigned : violations.length;
       group = {
         name: `${UNASSIGNED_RULE} (${axis})`,
-        head: `${UNASSIGNED_RULE} [${first.severity}] ${axis}: ${CLASSES(violations.length)} in no ${axis} (${coverage?.assigned ?? 0} of ${total} assigned).`,
-        sections: unassignedSections(violations as UnassignedViolation[], axis),
+        head: `${UNASSIGNED_RULE} [${first.severity}] ${axis}: ${CLASSES(violations.length)} in no ${axis} (${coverage?.assigned ?? 0} of ${total} assigned${frozenSuffix(frozenCount(violations, marks))}).`,
+        sections: unassignedSections(violations as UnassignedViolation[], axis, marks),
       };
       weight = violations.length;
       tie = axis === "layer" ? 0 : 1;
@@ -249,16 +315,16 @@ export function ruleGroups(graph: DependencyGraph, report: RuleReport, selected:
         weight = cycles.reduce((n, c) => n + c.sourceTypes, 0);
         group = {
           name: key,
-          head: `${key} [${first.severity}] no-cycles (${first.level}): ${plural(cycles.length, "cycle")} across ${plural(weight, "type")}.${reason}`,
-          sections: cycleSections(cycles),
+          head: `${key} [${first.severity}] no-cycles (${first.level}): ${plural(cycles.length, "cycle")} across ${plural(weight, "type")}${frozenParen(frozenCount(cycles, marks))}.${reason}`,
+          sections: cycleSections(cycles, marks),
         };
       } else {
         const deps = violations as DependencyViolation[];
         weight = new Set(deps.map((v) => v.from)).size;
         group = {
           name: key,
-          head: `${key} [${first.severity}] ${summary.type}: ${plural(deps.length, "violation")} from ${plural(weight, "type")}.${reason}`,
-          sections: dependencySections(deps, nodeOf),
+          head: `${key} [${first.severity}] ${summary.type}: ${plural(deps.length, "violation")} from ${plural(weight, "type")}${frozenParen(frozenCount(deps, marks))}.${reason}`,
+          sections: dependencySections(deps, nodeOf, marks),
         };
       }
       tie = index;
@@ -269,16 +335,20 @@ export function ruleGroups(graph: DependencyGraph, report: RuleReport, selected:
   return ranked.map(({ group, rule }) => ({ group, rule }));
 }
 
-function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery): OutputDocument {
+function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery, baseline: BaselineState | undefined): OutputDocument {
   const nodeOf = new Map(graph.nodes.map((n) => [n.id, n]));
   const inNamespaces = q.namespaces.length === 0 ? () => true : namespaceFilter(q.namespaces);
-  const selected = report.violations.filter(
+  const applied = baseline && "applied" in baseline ? baseline.applied : undefined;
+  const frozen = new Set<Violation>(applied?.frozen ?? []);
+  const marks: BaselineMarks | undefined = applied ? { frozen: (v) => frozen.has(v), newEdge: applied.isNewEdge } : undefined;
+  const shown = applied && q.baseline === "new" ? applied.fresh : report.violations;
+  const selected = shown.filter(
     (v) =>
       (q.rules.length === 0 || q.rules.includes(v.rule)) &&
       (q.severity === "all" || v.severity === q.severity) &&
       (v.kind === "unassigned" ? inNamespaces(v.namespace) : v.kind === "cycle" ? v.namespaces.some(inNamespaces) : inNamespaces(nodeOf.get(v.from)!.namespace)),
   );
-  const groups = ruleGroups(graph, report, selected).map(({ group, rule }) => {
+  const groups = ruleGroups(graph, report, selected, marks).map(({ group, rule }) => {
     const narrow = narrowing(q, { ...q, rules: [rule] });
     if (narrow) group.narrow = narrow;
     return group;
@@ -287,28 +357,37 @@ function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery): O
   // Stale exceptions are about the rule file, not the code: shown unless the call narrows to code.
   const stale = report.staleIgnores.filter((e) => q.rules.length === 0 || q.rules.includes(e.rule));
   if (stale.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(staleGroup(stale));
+  const staleEntries = (applied?.stale ?? []).filter((e) => q.rules.length === 0 || q.rules.includes(e.rule));
+  if (staleEntries.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(staleBaselineGroup(staleEntries));
 
-  const total = report.violations.length;
-  const errors = report.violations.filter((v) => v.severity === "error").length;
+  // With a baseline the count is of new violations, and the frozen ones are said apart.
+  const counted = applied ? applied.fresh : report.violations;
+  const total = counted.length;
+  const errors = counted.filter((v) => v.severity === "error").length;
   const checked = report.rules.filter((r) => r.severity !== "off");
   const clean = checked.filter((r) => !report.violations.some((v) => v.rule === r.id)).length;
   const extras = [
     report.suppressed > 0 ? `${report.suppressed} suppressed by ignore` : "",
     report.scope.outOfScope > 0 ? `${report.scope.outOfScope} outside basePackage` : "",
     report.staleIgnores.length > 0 ? plural(report.staleIgnores.length, "stale ignore") : "",
+    applied && applied.frozen.length > 0
+      ? `${applied.frozen.length} frozen by ${BASELINE_FILE}${q.baseline === "new" ? ' (baseline="all" lists them)' : ""}`
+      : "",
+    applied && applied.stale.length > 0 ? plural(applied.stale.length, "stale baseline entry", "stale baseline entries") : "",
   ].filter(Boolean);
   const summary: OutputDocument["summary"] = {
     scale:
-      `Architecture check: ${plural(total, "violation")}${total > 0 ? ` (${plural(errors, "error")}, ${plural(total - errors, "warning")})` : ""} ` +
+      `Architecture check: ${plural(total, applied ? "new violation" : "violation")}${total > 0 ? ` (${plural(errors, "error")}, ${plural(total - errors, "warning")})` : ""} ` +
       `from ${plural(checked.length, "rule")}${clean > 0 ? ` (${clean} without violations)` : ""} on ${plural(report.scope.inScope, "source type")}` +
       `${extras.length > 0 ? `; ${extras.join("; ")}` : ""}.`,
   };
-  const incomplete = incompleteness(graph);
+  const incomplete = [incompleteness(graph), baseline && "unusable" in baseline ? baseline.unusable : ""].filter(Boolean).join(" ");
   if (incomplete) summary.incomplete = incomplete;
   const scope = [
     q.rules.length > 0 ? `rules=${JSON.stringify(q.rules)}` : "",
     q.severity !== "all" ? `severity=${quote(q.severity)}` : "",
     q.namespaces.length > 0 ? `namespaces=${JSON.stringify(q.namespaces)}` : "",
+    applied && q.baseline !== "new" ? `baseline=${quote(q.baseline)}` : "",
   ].filter(Boolean);
   if (scope.length > 0) summary.scope = `Scope: ${scope.join(" ")}.`;
 
@@ -405,5 +484,5 @@ export function renderViolations(graph: DependencyGraph, blueprint: Blueprint, o
       details: [`Source packages in scope (${ordered.length}), closest first:`, ...(ordered.length > 0 ? ordered.map(quote) : ["(none)"])],
     });
   }
-  return renderDocument(build(graph, report, effective), budget, cursor);
+  return renderDocument(build(graph, report, effective, baselineState(report, options.baseline)), budget, cursor);
 }

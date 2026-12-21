@@ -25,9 +25,9 @@ export async function reportChanges(root: string, files: readonly string[], opti
   const blueprint = analysis.blueprint;
   if (blueprint && !blueprint.ok) rules = { ok: false, problems: blueprint.problems.length };
   else if (blueprint) {
-    const { graph } = await analyzeProject(root, options);
+    const { graph, baseline } = await analyzeProject(root, options);
     const check = checkRules(graph, blueprint.blueprint);
-    rules = check.ok ? { ok: true, graph, report: check.report } : { ok: false, problems: check.problems.length };
+    rules = check.ok ? { ok: true, graph, report: check.report, ...(baseline ? { baseline } : {}) } : { ok: false, problems: check.problems.length };
   }
   return renderHookReport({ impact, ...(rules ? { rules } : {}), skipped: inside.length - taken.length });
 }

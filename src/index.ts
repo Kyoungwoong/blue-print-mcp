@@ -55,7 +55,10 @@ export type {
 } from "./core/output/render.ts";
 export { renderDependencyGraph } from "./core/output/graph-view.ts";
 export { EXAMPLE_BLUEPRINT, renderBlueprintProblems, renderMissingBlueprint, renderViolations } from "./core/output/violation-view.ts";
-export type { SeverityFilter, ViolationOutputOptions, ViolationQuery } from "./core/output/violation-view.ts";
+export type { BaselineMarks, BaselineMode, BaselineState, SeverityFilter, ViolationOutputOptions, ViolationQuery } from "./core/output/violation-view.ts";
+export { baselineState } from "./core/output/violation-view.ts";
+export { applyBaseline, BASELINE_FILE, BASELINE_VERSION, compareEntries, describeEntry, entriesOf, entryKey, parseBaseline, serializeBaseline } from "./core/rules/baseline.ts";
+export type { BaselineApplication, BaselineEntry, BaselineResult } from "./core/rules/baseline.ts";
 export { isTestSource, scopeFiles } from "./core/rules/scope.ts";
 export { DEFAULT_EXCLUDE, DEFAULT_SOURCE_ROOTS, parseBlueprint, UNASSIGNED_RULE } from "./core/rules/config.ts";
 export type {
