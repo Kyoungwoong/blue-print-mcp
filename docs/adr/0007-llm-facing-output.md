@@ -1,6 +1,6 @@
 # ADR-0007: 도구 출력은 요약 우선의 텍스트로, 문자 예산 안에서 좁혀 보기로 나눈다
 
-- **상태:** Accepted
+- **상태:** Accepted (예산 상한과 위반 출력의 진단 요약은 [ADR-0011](0011-output-revisions-from-dogfooding.md)로 대체)
 - **날짜:** 2026-12-18
 
 ## 맥락 (Context)
