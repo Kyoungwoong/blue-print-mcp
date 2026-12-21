@@ -79,6 +79,52 @@ export interface JavaTypeReference {
   enclosed: boolean;
   /** An annotation directly on the top-level type declaration: also a marker (ADR-0009). */
   marker?: true;
+  /**
+   * The declarations (indexes into JavaTopLevelType.declarations) that have supertypes and whose
+   * body, or record header, contains the reference, innermost first: the member types they
+   * inherit are in scope here (JLS 8.5, 6.3). Absent when there is none, or when `enclosed`.
+   */
+  within?: number[];
+}
+
+/**
+ * A member type and who may inherit it (JLS 8.5, 6.6): "public" for public and protected ones
+ * (and every member of an interface or annotation type), "package" for those without an access
+ * modifier, "private" for private ones, which no subtype inherits.
+ */
+export interface JavaMemberType {
+  name: string;
+  access: "public" | "package" | "private";
+}
+
+/** A type named in an extends or implements clause (or instantiated by an anonymous class). */
+export interface JavaSupertype {
+  /** As written: "Port", "Holder.Port", "com.x.Port". */
+  name: string;
+  /**
+   * The first segment names a type declared around the clause: its path (see
+   * JavaTypeDeclaration.path) when it is a member type, null when it is a local class.
+   */
+  declared?: string | null;
+  /** Like JavaTypeReference.within, for the clause: member types inherited around it are in scope. */
+  within?: number[];
+}
+
+/**
+ * A type declaration inside a top-level type (the top-level type itself at index 0), or an
+ * anonymous class body: `new Port() { ... }` inherits from Port (JLS 15.9.5).
+ */
+export interface JavaTypeDeclaration {
+  /**
+   * For the top-level type and its member types, the names from the top-level type down:
+   * "" (the top-level type), "Holder", "Holder.Port". Absent for a local or anonymous class,
+   * which no other declaration can name.
+   */
+  path?: string;
+  /** Its direct member types: the only ones a subtype can inherit (JLS 8.5). */
+  members: JavaMemberType[];
+  /** Its extends and implements clauses (for an anonymous class, the instantiated type). */
+  supertypes: JavaSupertype[];
 }
 
 export interface JavaTopLevelType {
@@ -93,6 +139,8 @@ export interface JavaTopLevelType {
   nestedTypes: Set<string>;
   /** References made anywhere inside the type, nested types included (ADR-0006). */
   references: JavaTypeReference[];
+  /** This type, then every type and anonymous class body declared inside it, in source order. */
+  declarations: JavaTypeDeclaration[];
 }
 
 export interface JavaFileFacts {
@@ -232,6 +280,85 @@ function toReference(node: Node, scopes: ScopeIndex): JavaTypeReference | null {
   }
 }
 
+const ANONYMOUS_CLASS = "object_creation_expression";
+
+/** The body of a type declaration or of an anonymous class (which tree-sitter gives no field name). */
+const bodyOf = (decl: Node) =>
+  decl.type === ANONYMOUS_CLASS ? decl.namedChildren.find((c) => c.type === "class_body") : decl.childForFieldName("body");
+
+/** The type nodes in a declaration's extends and implements clauses, or the type an anonymous class instantiates. */
+function supertypeNodes(decl: Node): Node[] {
+  if (decl.type === ANONYMOUS_CLASS) return [decl.childForFieldName("type")].filter((t) => t !== null);
+  return decl.namedChildren
+    .filter((c) => INHERITANCE.has(c.type))
+    .flatMap((clause) => clause.namedChildren.flatMap((c) => (c.type === "type_list" ? c.namedChildren : [c])));
+}
+
+/** The types declared directly in a body: its members (an enum's are under enum_body_declarations). */
+function memberDeclarations(body: Node | null | undefined): Node[] {
+  if (!body) return [];
+  return body.namedChildren.flatMap((c) =>
+    c.type === "enum_body_declarations" ? c.namedChildren.filter((d) => d.type in TYPE_DECLARATIONS) : c.type in TYPE_DECLARATIONS ? [c] : [],
+  );
+}
+
+function accessOf(member: Node, body: Node): JavaMemberType["access"] {
+  if (body.type === "interface_body" || body.type === "annotation_type_body") return "public"; // implicitly (JLS 9.5)
+  const modifiers = member.namedChildren.find((c) => c.type === "modifiers")?.children.map((c) => c.type) ?? [];
+  if (modifiers.includes("private")) return "private";
+  return modifiers.includes("public") || modifiers.includes("protected") ? "public" : "package";
+}
+
+/**
+ * The path of a member type (or "" for the top-level type); undefined for a local class, a type
+ * nested in one, or anything else no other declaration can name.
+ */
+function pathOf(decl: Node, top: Node, memo: Map<number, string | undefined>): string | undefined {
+  if (decl.id === top.id) return "";
+  if (memo.has(decl.id)) return memo.get(decl.id);
+  let body = decl.parent;
+  if (body?.type === "enum_body_declarations") body = body.parent;
+  const owner = body?.parent;
+  let path: string | undefined;
+  if (owner && owner.type in TYPE_DECLARATIONS && MEMBER_SCOPES.has(body!.type)) {
+    const ownerPath = pathOf(owner, top, memo);
+    const name = decl.childForFieldName("name")?.text;
+    if (ownerPath !== undefined && name) path = ownerPath ? `${ownerPath}.${name}` : name;
+  }
+  memo.set(decl.id, path);
+  return path;
+}
+
+/**
+ * Whether `name` at `node` is a type declared around it: its path when that is a member type,
+ * null when it is a local class, undefined when no type of that name is declared around.
+ */
+function declaredAround(node: Node, name: string, scopes: ScopeIndex, top: Node, memo: Map<number, string | undefined>): string | null | undefined {
+  if (!scopes.names.has(name)) return undefined;
+  for (let p = node.parent; p; p = p.parent) {
+    const from = scopes.byScope.get(p.id)?.get(name);
+    if (from === undefined || node.startIndex < from) continue;
+    // a local class (declared in a block), or a member of a local or anonymous class, has no path
+    const owner = MEMBER_SCOPES.has(p.type) ? p.parent : null;
+    const ownerPath = owner && owner.type in TYPE_DECLARATIONS ? pathOf(owner, top, memo) : undefined;
+    if (ownerPath === undefined) return null;
+    return ownerPath ? `${ownerPath}.${name}` : name;
+  }
+  return undefined;
+}
+
+/** The declarations whose body (or record header) contains the node, innermost first. */
+function bodiesAround(node: Node, indexOf: Map<number, number>): number[] {
+  const within: number[] = [];
+  for (let from = node, p = node.parent; p; from = p, p = p.parent) {
+    const i = indexOf.get(p.id);
+    if (i === undefined) continue;
+    // a record's inherited member types are also in scope in its header (JLS 6.3)
+    if (bodyOf(p)?.equals(from) || (p.type === "record_declaration" && p.childForFieldName("parameters")?.equals(from))) within.push(i);
+  }
+  return within;
+}
+
 function hasDeclarationAncestor(node: Node): boolean {
   for (let p = node.parent; p; p = p.parent) if (p.type in TYPE_DECLARATIONS) return true;
   return false;
@@ -273,15 +400,52 @@ export function extractFacts(root: Node): JavaFileFacts {
       const innerName = inner.childForFieldName("name")?.text;
       if (inner !== decl && innerName && innerName !== name) nestedTypes.add(innerName);
     }
+    const declarationNodes = [
+      decl,
+      ...decl.descendantsOfType([...DECLARATION_TYPES, ANONYMOUS_CLASS]).filter((d) => d.id !== decl.id && bodyOf(d)),
+    ];
+    const indexOf = new Map(declarationNodes.map((d, i) => [d.id, i]));
+    const paths = new Map<number, string | undefined>();
+    const inheriting = new Set(declarationNodes.flatMap((d, i) => (supertypeNodes(d).length > 0 ? [i] : [])));
+    const withinOf = (node: Node) => bodiesAround(node, indexOf).filter((i) => inheriting.has(i));
+    const declarations = declarationNodes.map((d): JavaTypeDeclaration => {
+      const supertypes: JavaSupertype[] = [];
+      for (const typeNode of supertypeNodes(d)) {
+        const typeText = typeName(typeNode);
+        if (!typeText) continue;
+        const supertype: JavaSupertype = { name: typeText };
+        const declared = declaredAround(typeNode, typeText.split(".")[0]!, scopes, decl, paths);
+        if (declared !== undefined) supertype.declared = declared;
+        else {
+          const within = withinOf(typeNode);
+          if (within.length > 0) supertype.within = within;
+        }
+        supertypes.push(supertype);
+      }
+      const body = bodyOf(d);
+      const members = memberDeclarations(body).flatMap((m): JavaMemberType[] => {
+        const memberName = m.childForFieldName("name")?.text;
+        return memberName && body ? [{ name: memberName, access: accessOf(m, body) }] : [];
+      });
+      const declaration: JavaTypeDeclaration = { members, supertypes };
+      const path = d.type === ANONYMOUS_CLASS ? undefined : pathOf(d, decl, paths);
+      if (path !== undefined) declaration.path = path;
+      return declaration;
+    });
+    const inherits = inheriting.size > 0;
     const references: JavaTypeReference[] = [];
     for (const node of decl.descendantsOfType(REFERENCE_NODES)) {
       const ref = toReference(node, scopes);
       if (!ref) continue;
       // The declaration's own modifiers are the only place an annotation has the declaration as grandparent.
       if (ref.kind === "annotation" && node.parent?.parent?.id === decl.id) ref.marker = true;
+      if (inherits && !ref.enclosed) {
+        const within = withinOf(node);
+        if (within.length > 0) ref.within = within;
+      }
       references.push(ref);
     }
-    types.push({ name, kind: TYPE_DECLARATIONS[decl.type]!, line: line(nameNode), nestedTypes, references });
+    types.push({ name, kind: TYPE_DECLARATIONS[decl.type]!, line: line(nameNode), nestedTypes, references, declarations });
   }
 
   const facts: JavaFileFacts = {
