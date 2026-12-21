@@ -259,6 +259,117 @@ describe("scopes inside one file", () => {
   });
 });
 
+describe("member types inherited from a source supertype (JLS 8.5)", () => {
+  // q.Port declares the member types; p has a same-named top-level Item that must not win.
+  const port = {
+    path: "q/Port.java",
+    content: "package q;\nimport java.util.List;\npublic interface Port {\n  record Item(String id) {}\n  enum Kind { A, B }\n  List<Item> all();\n}",
+  };
+  const sameNamed = { path: "p/Item.java", content: "package p;\npublic class Item {}" };
+
+  test("a class uses a member type of the interface it implements by its simple name", async () => {
+    const adapter = {
+      path: "p/Adapter.java",
+      content: [
+        "package p;",
+        "import java.util.List;",
+        "import q.Port;",
+        "class Adapter implements Port {",
+        "  public List<Item> all() {",
+        "    return List.of(\"x\").stream().map(id -> new Item(id)).toList();",
+        "  }",
+        "  Kind kind = Kind.A;",
+        "}",
+      ].join("\n"),
+    };
+    const g = await analyzeJavaSources([port, sameNamed, adapter]);
+    // Item and Kind go to q.Port, never to the same-package p.Item
+    assert.deepEqual(edgesFrom(g, "p.Adapter"), ["java.util.List [import,uses]", "q.Port [import,inherits,uses]"]);
+    const uses = g.edges.find((e) => e.from === "p.Adapter" && e.to === "q.Port")!;
+    // import (3), implements (4), Item (5, 6), Kind (8, and the weak Kind.A on 8)
+    assert.equal(uses.count, 6);
+    assert.deepEqual(diagnostics(g), []);
+  });
+
+  test("through a chain of source supertypes, but not in the class's own extends and implements clauses", async () => {
+    const files = [
+      port,
+      sameNamed,
+      { path: "p/Base.java", content: "package p;\nimport q.Port;\nabstract class Base implements Port {}" },
+      { path: "p/Child.java", content: "package p;\nabstract class Child extends Base implements Comparable<Item> {\n  Item item;\n}" },
+    ];
+    const g = await analyzeJavaSources(files);
+    const lines = (to: string) => g.edges.find((e) => e.from === "p.Child" && e.to === to)?.locations.map((l) => l.line);
+    // line 2: Comparable<Item> is outside Child's body, so Item there is the same-package p.Item
+    assert.deepEqual(lines("p.Item"), [2]);
+    assert.deepEqual(lines("q.Port"), [3]);
+  });
+
+  test("only inside the body of the declaration that inherits it", async () => {
+    const outer = {
+      path: "p/Outer.java",
+      content: "package p;\nimport q.Port;\nclass Outer {\n  abstract static class Impl implements Port { Item inside; }\n  Item outside;\n}",
+    };
+    const g = await analyzeJavaSources([port, sameNamed, outer]);
+    const lines = (to: string) => g.edges.find((e) => e.from === "p.Outer" && e.to === to)?.locations.map((l) => l.line);
+    assert.deepEqual(lines("q.Port"), [2, 4, 4]);
+    assert.deepEqual(lines("p.Item"), [5]);
+  });
+
+  test("a supertype that is a member type of the same file keeps the inherited type inside the file", async () => {
+    const content = "package p;\nclass A {\n  interface Port { class Item {} }\n  abstract static class Impl implements Port { Item item; }\n}";
+    const g = await analyzeJavaSources([sameNamed, { path: "p/A.java", content }]);
+    assert.deepEqual(edgesFrom(g, "p.A"), []);
+  });
+
+  test("the nearest declaration that inherits the name wins", async () => {
+    const files = [
+      port,
+      { path: "r/Other.java", content: "package r;\npublic interface Other { class Item {} }" },
+      {
+        path: "p/Outer.java",
+        content: "package p;\nimport q.Port;\nimport r.Other;\nabstract class Outer implements Other {\n  abstract static class Impl implements Port { Item inner; }\n  Item outer;\n}",
+      },
+    ];
+    const g = await analyzeJavaSources(files);
+    const lines = (to: string) => g.edges.find((e) => e.from === "p.Outer" && e.to === to)?.locations.map((l) => l.line);
+    assert.deepEqual(lines("q.Port"), [2, 5, 5]);
+    assert.deepEqual(lines("r.Other"), [3, 4, 6]);
+  });
+
+  test("an anonymous class body inherits the member types of the type it instantiates (JLS 15.9.5)", async () => {
+    const user = {
+      path: "p/User.java",
+      content: [
+        "package p;",
+        "import java.util.List;",
+        "import q.Port;",
+        "class User {",
+        "  Port port = new Port() {",
+        "    public List<Item> all() { return List.of(new Item(\"x\")); }",
+        "  };",
+        "  Item outside;",
+        "}",
+      ].join("\n"),
+    };
+    const g = await analyzeJavaSources([port, sameNamed, user]);
+    const lines = (to: string) => g.edges.find((e) => e.from === "p.User" && e.to === to)?.locations.map((l) => l.line);
+    assert.deepEqual(lines("q.Port"), [3, 5, 5]);
+    assert.equal(g.edges.find((e) => e.from === "p.User" && e.to === "q.Port")?.count, 5);
+    assert.deepEqual(lines("p.Item"), [8]);
+  });
+
+  test("a supertype cycle in broken code ends, and an external supertype changes nothing", async () => {
+    const files = [
+      { path: "p/A.java", content: "package p;\nclass A extends B { Ghost g; }" },
+      { path: "p/B.java", content: "package p;\nclass B extends A {}" },
+      { path: "p/C.java", content: "package p;\nimport org.x.Base;\nclass C extends Base { Member m; }" },
+    ];
+    const g = await analyzeJavaSources(files);
+    assert.deepEqual(diagnostics(g), ["unresolved p/A.java:2 Ghost", "unresolved p/C.java:3 Member"]);
+  });
+});
+
 describe("markers: annotations on the type declaration itself (ADR-0009)", () => {
   test("only annotations directly on a top-level type become its markers, resolved when possible", async () => {
     const g = await analyzeJavaSources([

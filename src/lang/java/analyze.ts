@@ -1,13 +1,18 @@
 // Java source files -> DependencyGraph (ADR-0006). Name resolution follows ADR-0004:
-//   1. types declared in the same file: a member or local type where it is in scope, then the
-//      file's top-level types
+//   1. types declared in the same file: a member or local type where it is in scope; then member
+//      types inherited from source supertypes of the declarations (and anonymous class bodies)
+//      around the reference (JLS 8.5, 15.9.5), innermost first; then the file's top-level types
 //   2. single-type imports (and single static imports)
 //   3. the same package
 //   4. on-demand (wildcard) imports and java.lang, at equal priority
 // Type parameters (<T>) are dropped during extraction, within the declaration that declares them.
 // Known limits:
-//   - member types inherited from a supertype are invisible to a syntax tree and may resolve to a
-//     same-named type of the same package
+//   - member types inherited from an external supertype (a library class) are invisible, and may
+//     resolve to a same-named type of the same package
+//   - a member type declared around the reference shadows an inherited one even when the inherited
+//     one belongs to a declaration nearer the reference (JLS would pick the nearer)
+//   - inheritance is followed through top-level types: a supertype that is a nested type counts
+//     as its top-level type (ADR-0006), with every type nested anywhere in it
 //   - external wildcard imports can only yield an "external-candidate" diagnostic
 //   - fully qualified names inside expressions (`com.x.Util.call()`) are not followed; in type
 //     positions (`com.x.Order o`) they are
@@ -19,7 +24,7 @@ import {
   type EdgeKind,
   type ReferenceStats,
 } from "../../core/graph.ts";
-import type { JavaFileFacts, JavaImport, JavaTopLevelType } from "./extract.ts";
+import type { JavaFileFacts, JavaImport, JavaTopLevelType, JavaTypeDeclaration } from "./extract.ts";
 import { JAVA_LANG_TYPES } from "./java-lang.ts";
 import { createJavaParser } from "./parser.ts";
 
@@ -109,6 +114,36 @@ function resolveName(name: string, scope: FileScope, index: SourceIndex): Resolu
   return { status: "unresolved" };
 }
 
+/** Source supertypes of each top-level source type, resolved: the steps for following inheritance. */
+type Supertypes = Map<string, string[]>;
+
+/** The source types named in a declaration's extends and implements clauses. */
+function resolveSupertypes(decl: JavaTypeDeclaration, self: string, scope: FileScope, index: SourceIndex): string[] {
+  const ids: string[] = [];
+  for (const s of decl.supertypes) {
+    const r: Resolution = s.enclosed ? { status: "resolved", id: self } : resolveName(s.name, scope, index);
+    if (r.status === "resolved" && index.types.has(r.id)) ids.push(r.id);
+  }
+  return ids;
+}
+
+/**
+ * The source supertype (direct or further up) that declares a member type called `name`, searched
+ * breadth-first from `start`. A cycle (broken code) ends because each type is visited once.
+ */
+function inheritedOwner(name: string, start: readonly string[], supertypes: Supertypes, index: SourceIndex): string | undefined {
+  const seen = new Set<string>();
+  const queue = [...start];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (index.types.get(id)?.has(name)) return id;
+    queue.push(...(supertypes.get(id) ?? []));
+  }
+  return undefined;
+}
+
 class Diagnostics {
   readonly #byKey = new Map<string, Diagnostic>();
 
@@ -170,6 +205,27 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
     }
   }
 
+  const scopeOf = (facts: JavaFileFacts): FileScope => {
+    const scope: FileScope = { pkg: facts.packageName, declared: new Map(facts.types.map((t) => [t.name, t.name])), single: new Map(), wildcards: [] };
+    for (const imp of facts.imports) {
+      if (imp.isWildcard) scope.wildcards.push(imp);
+      else scope.single.set(lastSegment(imp.name), imp.name);
+    }
+    return scope;
+  };
+  const scopes = new Map(parsed.map(({ facts }) => [facts, scopeOf(facts)]));
+
+  // Pass 1.5: the supertypes of each top-level source type, to follow inherited member types.
+  const supertypes: Supertypes = new Map();
+  for (const { facts } of parsed) {
+    for (const type of facts.types) {
+      if (!owned.has(type)) continue;
+      const id = qualify(facts.packageName, type.name);
+      const direct = resolveSupertypes(type.declarations[0]!, id, scopes.get(facts)!, index).filter((s) => s !== id);
+      if (direct.length > 0) supertypes.set(id, direct);
+    }
+  }
+
   // Pass 2: resolve imports and references into edges.
   const stats: ReferenceStats = { total: 0, resolvedSource: 0, resolvedExternal: 0, unresolved: 0, ambiguous: 0, externalCandidate: 0 };
   const ensureExternal = (id: string) => {
@@ -210,12 +266,7 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
   for (const { path, facts } of parsed) {
     const types = facts.types.filter((t) => owned.has(t));
     if (types.length === 0) continue;
-    const declared = new Map(facts.types.map((t) => [t.name, t.name]));
-    const scope: FileScope = { pkg: facts.packageName, declared, single: new Map(), wildcards: [] };
-    for (const imp of facts.imports) {
-      if (imp.isWildcard) scope.wildcards.push(imp);
-      else scope.single.set(lastSegment(imp.name), imp.name);
-    }
+    const scope = scopes.get(facts)!;
 
     const addEdges = (targetId: string | null, from: string[], kind: EdgeKind, line: number) => {
       if (targetId) for (const f of from) builder.addEdge(f, targetId, kind, { file: path, line });
@@ -231,9 +282,23 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
 
     for (const type of types) {
       const from = qualify(facts.packageName, type.name);
+      // Per declaration, resolved on first use: the supertypes its body inherits member types from.
+      const direct = new Map<number, string[]>();
+      const inherited = (ref: { name: string; within?: number[] }): string | undefined => {
+        const first = ref.name.split(".")[0]!;
+        for (const i of ref.within ?? []) {
+          let start = direct.get(i);
+          if (!start) direct.set(i, (start = resolveSupertypes(type.declarations[i]!, from, scope, index)));
+          const owner = inheritedOwner(first, start, supertypes, index);
+          if (owner) return owner;
+        }
+        return undefined;
+      };
       for (const ref of type.references) {
-        // A type declared around the reference shadows every other meaning of its name (JLS 6.4.1).
-        const resolution: Resolution = ref.enclosed ? { status: "resolved", id: from } : resolveName(ref.name, scope, index);
+        // A type declared around the reference shadows every other meaning of its name (JLS 6.4.1),
+        // and so does a member type inherited by a declaration around it.
+        const owner = ref.enclosed ? from : inherited(ref);
+        const resolution: Resolution = owner ? { status: "resolved", id: owner } : resolveName(ref.name, scope, index);
         const target = record(resolution, path, ref.line, ref.name, ref.weak);
         addEdges(target, [from], ref.kind, ref.line);
         // Like every reference, a nested annotation type resolves to its top-level node (ADR-0006):

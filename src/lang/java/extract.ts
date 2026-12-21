@@ -79,6 +79,20 @@ export interface JavaTypeReference {
   enclosed: boolean;
   /** An annotation directly on the top-level type declaration: also a marker (ADR-0009). */
   marker?: true;
+  /**
+   * The declarations (indexes into JavaTopLevelType.declarations) whose body contains the
+   * reference, innermost first: their inherited member types are in scope here (JLS 8.5, 6.3).
+   */
+  within?: number[];
+}
+
+/**
+ * A type declaration inside a top-level type (the top-level type itself at index 0), or an
+ * anonymous class body: `new Port() { ... }` inherits from Port (JLS 15.9.5).
+ */
+export interface JavaTypeDeclaration {
+  /** Its extends and implements clauses (for an anonymous class, the instantiated type), as written. */
+  supertypes: { name: string; enclosed: boolean }[];
 }
 
 export interface JavaTopLevelType {
@@ -93,6 +107,8 @@ export interface JavaTopLevelType {
   nestedTypes: Set<string>;
   /** References made anywhere inside the type, nested types included (ADR-0006). */
   references: JavaTypeReference[];
+  /** This type, then every type declared inside it (nested and local), in source order. */
+  declarations: JavaTypeDeclaration[];
 }
 
 export interface JavaFileFacts {
@@ -232,6 +248,36 @@ function toReference(node: Node, scopes: ScopeIndex): JavaTypeReference | null {
   }
 }
 
+const ANONYMOUS_CLASS = "object_creation_expression";
+
+/** The body of a type declaration or of an anonymous class (which tree-sitter gives no field name). */
+const bodyOf = (decl: Node) =>
+  decl.type === ANONYMOUS_CLASS ? decl.namedChildren.find((c) => c.type === "class_body") : decl.childForFieldName("body");
+
+/** The types named in a declaration's extends and implements clauses, or the type an anonymous class instantiates. */
+function supertypesOf(decl: Node, scopes: ScopeIndex): JavaTypeDeclaration["supertypes"] {
+  const types =
+    decl.type === ANONYMOUS_CLASS
+      ? [decl.childForFieldName("type")].filter((t) => t !== null)
+      : decl.namedChildren.filter((c) => INHERITANCE.has(c.type)).flatMap((clause) => clause.namedChildren.flatMap((c) => (c.type === "type_list" ? c.namedChildren : [c])));
+  const supertypes: JavaTypeDeclaration["supertypes"] = [];
+  for (const type of types) {
+    const name = typeName(type);
+    if (name) supertypes.push({ name, enclosed: isEnclosedType(type, name.split(".")[0]!, scopes) });
+  }
+  return supertypes;
+}
+
+/** The declarations whose body contains the node, innermost first. */
+function bodiesAround(node: Node, indexOf: Map<number, number>): number[] {
+  const within: number[] = [];
+  for (let from = node, p = node.parent; p; from = p, p = p.parent) {
+    const i = indexOf.get(p.id);
+    if (i !== undefined && bodyOf(p)?.equals(from)) within.push(i);
+  }
+  return within;
+}
+
 function hasDeclarationAncestor(node: Node): boolean {
   for (let p = node.parent; p; p = p.parent) if (p.type in TYPE_DECLARATIONS) return true;
   return false;
@@ -273,15 +319,26 @@ export function extractFacts(root: Node): JavaFileFacts {
       const innerName = inner.childForFieldName("name")?.text;
       if (inner !== decl && innerName && innerName !== name) nestedTypes.add(innerName);
     }
+    const declarationNodes = [
+      decl,
+      ...decl.descendantsOfType([...DECLARATION_TYPES, ANONYMOUS_CLASS]).filter((d) => d.id !== decl.id && bodyOf(d)),
+    ];
+    const indexOf = new Map(declarationNodes.map((d, i) => [d.id, i]));
+    const declarations = declarationNodes.map((d) => ({ supertypes: supertypesOf(d, scopes) }));
+    const inherits = declarations.some((d) => d.supertypes.length > 0);
     const references: JavaTypeReference[] = [];
     for (const node of decl.descendantsOfType(REFERENCE_NODES)) {
       const ref = toReference(node, scopes);
       if (!ref) continue;
       // The declaration's own modifiers are the only place an annotation has the declaration as grandparent.
       if (ref.kind === "annotation" && node.parent?.parent?.id === decl.id) ref.marker = true;
+      if (inherits && !ref.enclosed) {
+        const within = bodiesAround(node, indexOf).filter((i) => declarations[i]!.supertypes.length > 0);
+        if (within.length > 0) ref.within = within;
+      }
       references.push(ref);
     }
-    types.push({ name, kind: TYPE_DECLARATIONS[decl.type]!, line: line(nameNode), nestedTypes, references });
+    types.push({ name, kind: TYPE_DECLARATIONS[decl.type]!, line: line(nameNode), nestedTypes, references, declarations });
   }
 
   const facts: JavaFileFacts = {
