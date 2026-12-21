@@ -4,17 +4,25 @@ import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {
+  analyzeImpactProject,
   analyzeProject,
+  changedFilesError,
+  computeChangeImpact,
   DEFAULT_BUDGET,
+  type ImpactAnalysis,
+  type ImpactOutputOptions,
+  MAX_CHANGED_FILES,
   type GraphOutputOptions,
   MAX_BUDGET,
   MIN_BUDGET,
   type OutputResult,
   type ProjectAnalysis,
   renderBlueprintProblems,
+  renderChangeImpact,
   renderDependencyGraph,
   renderError,
   renderMissingBlueprint,
+  renderOutsideRoot,
   renderViolations,
   type ViolationOutputOptions,
 } from "../index.ts";
@@ -26,6 +34,8 @@ export interface ServerOptions {
   root: string;
   /** Replaces the project analysis: blueprint.yml and the Java sources in its scope (tests). */
   analyze?: (root: string) => Promise<ProjectAnalysis>;
+  /** Replaces the change impact analysis: the project with its test sources, and the changed files (tests). */
+  analyzeImpact?: (root: string, files: readonly string[]) => Promise<ImpactAnalysis | { outside: string[] }>;
   /** Where to report unexpected failures; stdout belongs to the protocol. */
   log?: (message: string) => void;
 }
@@ -39,7 +49,8 @@ const GRAPH_DESCRIPTION = [
   "pass cursor to continue where the last reply stopped.",
   "direction=\"incoming\" lists instead who uses each package, most used first: with namespaces, who uses those packages.",
   "section=\"diagnostics\" lists what the analysis could not resolve, file by file.",
-  "When blueprint.yml exists, only its project scope (sourceRoots, exclude) is analyzed.",
+  "When blueprint.yml exists, only its project scope is analyzed (sourceRoots and exclude; by default every",
+  "src/main/java, without src/test and buildSrc).",
 ].join(" ");
 
 const VIOLATION_DESCRIPTION = [
@@ -50,6 +61,16 @@ const VIOLATION_DESCRIPTION = [
   "when there is more. Narrow with rules (rule ids), severity, and namespaces (package patterns like",
   "\"com.shop.order..\": violations whose code to fix is there); pass cursor to continue.",
   "Without blueprint.yml, or with mistakes in it, the reply says how to write or fix it.",
+].join(" ");
+
+const IMPACT_DESCRIPTION = [
+  "What a change affects: give the changed files (e.g. from git diff --name-only) and get, for each changed",
+  "type, the types that depend on it directly with source locations, then the test types to run, then the",
+  "types reached further away with how far they are. Test sources (src/test/java) are included here only.",
+  "Impact is per type, so every dependent is listed whatever part of the type changed.",
+  "The reply starts with a one-line summary, stays within a character budget, and ends with a cursor when",
+  "there is more; pass the cursor with the same files. Narrow with section and namespaces (exact package",
+  "names of the affected types).",
 ].join(" ");
 
 // Strict: an unknown key (a typo like `namespace`) is an error, not a silently wider result.
@@ -87,6 +108,25 @@ const violationInput = z.strictObject({
   cursor: z.string().optional().describe("The cursor from the previous reply, to get the next page."),
 });
 
+const impactInput = z.strictObject({
+  files: z
+    .array(z.string())
+    .describe(`Changed file paths, relative to the project root or absolute inside it; 1-${MAX_CHANGED_FILES}. Deleted files may be listed too.`),
+  section: z
+    .enum(["all", "direct", "tests", "indirect"])
+    .optional()
+    .describe("direct (the dependents of each changed type), tests (the test types to run), indirect, or all (default)."),
+  namespaces: z.array(z.string()).optional().describe('Only affected types in these packages, e.g. ["com.shop.order"]. Omit for all.'),
+  budget: z
+    .number()
+    .int()
+    .min(MIN_BUDGET)
+    .max(MAX_BUDGET)
+    .optional()
+    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}. When a reply is cut, narrow with section or namespaces rather than raising this.`),
+  cursor: z.string().optional().describe("The cursor from the previous reply, to get the next page; pass the same files with it."),
+});
+
 const toResult = (output: OutputResult) => ({
   content: [{ type: "text" as const, text: output.text }],
   ...(output.ok ? {} : { isError: true }),
@@ -94,13 +134,14 @@ const toResult = (output: OutputResult) => ({
 
 export function createServer(options: ServerOptions): McpServer {
   const analyze = options.analyze ?? analyzeProject;
+  const analyzeImpact = options.analyzeImpact ?? analyzeImpactProject;
   const log = options.log ?? ((message: string) => process.stderr.write(`${message}\n`));
   const server = new McpServer({ name: pkg.name, version: pkg.version });
 
-  /** The project, or the error result to return when it cannot be analyzed. */
-  const load = async (tool: string): Promise<ProjectAnalysis | ReturnType<typeof toResult>> => {
+  /** The analysis, or the error result to return when the project cannot be analyzed. */
+  const load = async <T>(tool: string, run: () => Promise<T>): Promise<T | ReturnType<typeof toResult>> => {
     try {
-      return await analyze(options.root);
+      return await run();
     } catch (error) {
       log(`${tool}: analysis failed: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
       return toResult(
@@ -112,7 +153,13 @@ export function createServer(options: ServerOptions): McpServer {
       );
     }
   };
-  const failed = (loaded: ProjectAnalysis | ReturnType<typeof toResult>): loaded is ReturnType<typeof toResult> => "content" in loaded;
+  const failed = <T extends object>(loaded: T | ReturnType<typeof toResult>): loaded is ReturnType<typeof toResult> => "content" in loaded;
+  /** A broken blueprint.yml must not block the analysis its author needs to fix it (ADR-0010). */
+  const brokenBlueprint = (project: ProjectAnalysis) => {
+    if (project.blueprint?.ok !== false) return undefined;
+    const n = project.blueprint.problems.length;
+    return `blueprint.yml has ${n} problem${n === 1 ? "" : "s"}, so its project scope is not applied.`;
+  };
 
   server.registerTool(
     "get_dependency_graph",
@@ -123,7 +170,7 @@ export function createServer(options: ServerOptions): McpServer {
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
-      const project = await load("get_dependency_graph");
+      const project = await load("get_dependency_graph", () => analyze(options.root));
       if (failed(project)) return project;
       const query: NonNullable<GraphOutputOptions["query"]> = {};
       if (args.namespaces !== undefined) query.namespaces = args.namespaces;
@@ -132,11 +179,8 @@ export function createServer(options: ServerOptions): McpServer {
       const request: GraphOutputOptions = { query };
       if (args.budget !== undefined) request.budget = args.budget;
       if (args.cursor !== undefined) request.cursor = args.cursor;
-      // A broken blueprint.yml must not block the graph its author needs to fix it (ADR-0010).
-      if (project.blueprint?.ok === false) {
-        const n = project.blueprint.problems.length;
-        request.note = `blueprint.yml has ${n} problem${n === 1 ? "" : "s"}, so its project scope is not applied.`;
-      }
+      const note = brokenBlueprint(project);
+      if (note) request.note = note;
       return toResult(renderDependencyGraph(project.graph, request));
     },
   );
@@ -150,7 +194,7 @@ export function createServer(options: ServerOptions): McpServer {
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
-      const project = await load("detect_architecture_violation");
+      const project = await load("detect_architecture_violation", () => analyze(options.root));
       if (failed(project)) return project;
       if (!project.blueprint) return toResult(renderMissingBlueprint(project.graph));
       if (!project.blueprint.ok) return toResult(renderBlueprintProblems(project.blueprint.problems));
@@ -162,6 +206,32 @@ export function createServer(options: ServerOptions): McpServer {
       if (args.budget !== undefined) request.budget = args.budget;
       if (args.cursor !== undefined) request.cursor = args.cursor;
       return toResult(renderViolations(project.graph, project.blueprint.blueprint, request));
+    },
+  );
+
+  server.registerTool(
+    "analyze_change_impact",
+    {
+      title: "Change impact",
+      description: IMPACT_DESCRIPTION,
+      inputSchema: impactInput,
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      const bad = changedFilesError(args.files);
+      if (bad) return toResult(bad);
+      const project = await load("analyze_change_impact", () => analyzeImpact(options.root, args.files));
+      if (failed(project)) return project;
+      if ("outside" in project) return toResult(renderOutsideRoot(project.outside, options.root));
+      const query: NonNullable<ImpactOutputOptions["query"]> = {};
+      if (args.namespaces !== undefined) query.namespaces = args.namespaces;
+      if (args.section !== undefined) query.section = args.section;
+      const request: ImpactOutputOptions = { query };
+      if (args.budget !== undefined) request.budget = args.budget;
+      if (args.cursor !== undefined) request.cursor = args.cursor;
+      const note = brokenBlueprint(project);
+      if (note) request.note = note;
+      return toResult(renderChangeImpact(project.graph, computeChangeImpact(project.graph, project.changed), request));
     },
   );
 

@@ -54,7 +54,7 @@ export const DIAGNOSTIC_ORDER: readonly DiagnosticCode[] = ["syntax-error", "dup
 const MAX_DIAGNOSTIC_EXAMPLES = 3;
 
 /** "Diagnostics: 1 syntax-error, 4 unresolved." Occurrences (`count`) summed per code, codes in fixed order. */
-function diagnosticCounts(graph: DependencyGraph): string | undefined {
+export function diagnosticCounts(graph: DependencyGraph): string | undefined {
   if (graph.diagnostics.length === 0) return undefined;
   const counts = new Map<DiagnosticCode, number>();
   for (const d of graph.diagnostics) counts.set(d.code, (counts.get(d.code) ?? 0) + d.count);
@@ -135,4 +135,33 @@ export function resolveQuery<Q extends object, E>(codec: QueryCodec<Q, E>, query
     return { error: invalidParameter(`the narrowing parameters are longer than ${MAX_PARAMS_BYTES} bytes.`, `Call again with ${codec.shorten}.`) };
   }
   return cursor ? { effective, cursor } : { effective };
+}
+
+/**
+ * The error for narrowing namespaces that are not source namespaces of the graph, or undefined.
+ * With a cursor, they existed when it was issued, so the cursor is stale. Otherwise the known
+ * namespaces are listed closest first (longest common prefix with any unknown name), so a typo's
+ * neighbour is still listed when the error cap cuts a long list. Names are written as the values
+ * the tool takes (JSON strings, "" for the default namespace).
+ */
+export function unknownNamespaces(graph: DependencyGraph, namespaces: readonly string[], cursor: boolean): OutputResult | undefined {
+  const known = [...new Set(graph.nodes.filter((n) => n.origin === "source").map((n) => n.namespace))];
+  const unknown = namespaces.filter((n) => !known.includes(n));
+  if (unknown.length === 0) return undefined;
+  const names = unknown.map(quote).join(", ");
+  if (cursor) {
+    return renderError({
+      kind: "stale-cursor",
+      message: `namespaces in this cursor no longer exist: ${names}.`,
+      next: "Call again without cursor to start from the first page.",
+    });
+  }
+  const closeness = (ns: string) => Math.max(...unknown.map((u) => commonPrefix(ns, u)));
+  const ordered = known.sort((a, b) => closeness(b) - closeness(a) || byString(a, b));
+  return renderError({
+    kind: "invalid-parameter",
+    message: `namespaces has names that are not source namespaces: ${names}.`,
+    next: "Call again with namespaces from the list below (closest first), or omit namespaces.",
+    details: [`Source namespaces (${ordered.length}), closest first:`, ...(ordered.length > 0 ? ordered.map(quote) : ["(none)"])],
+  });
 }
