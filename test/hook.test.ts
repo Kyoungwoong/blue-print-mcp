@@ -208,6 +208,26 @@ describe("report layout (ADR-0014)", () => {
     assert.ok(text.length <= HOOK_BUDGET);
   });
 
+  test("a cycle cut with no violation after it: the cut is said alone", () => {
+    const members = Array.from({ length: 60 }, (_, i) => (i === 0 ? "p.A" : `q.Member${String(i).padStart(2, "0")}${"y".repeat(120)}`));
+    const big: CycleViolation = {
+      ...cycle("class", members, ["p", "q"]),
+      edges: members.map((from, i) => ({ from, to: members[(i + 1) % members.length]!, typeEdges: 1, count: 1, locations: [{ file: `${from}.java`, line: 1 }] })),
+    };
+    const report: RuleReport = {
+      violations: [big],
+      rules: [{ id: "cycles", type: "no-cycles", severity: "error" }],
+      scope: { inScope: 1, outOfScope: 0 },
+      coverage: {},
+      suppressed: 0,
+      staleIgnores: [],
+    };
+    const text = renderHookReport({ impact: impact(0, 1), rules: { ok: true, graph, report } });
+    assert.ok(text);
+    assert.ok(text.includes("1 violation (1 error, 0 warnings)"));
+    assert.ok(text.split("\n").includes("… the cycle above is cut"), text);
+  });
+
   test("blueprint.yml with problems and long lines: still within the budget", () => {
     const text = renderHookReport({ impact: impact(500, 3), rules: { ok: false, problems: 99 } });
     assert.ok(text);
