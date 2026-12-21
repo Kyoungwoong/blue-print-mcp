@@ -1,9 +1,14 @@
 // File-system entry point: collect a project's .java files and analyze them.
-// Reads only .java files under the given root (ADR-0005: never anything else in the tree).
-import { readFileSync, readdirSync } from "node:fs";
+// Reads only .java files under the given root and the root's blueprint.yml (ADR-0005, ADR-0010).
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { DependencyGraph } from "./core/graph.ts";
+import { type BlueprintResult, parseBlueprint } from "./core/rules/config.ts";
+import { scopeFiles } from "./core/rules/scope.ts";
 import { analyzeJavaSources, type SourceFile } from "./lang/java/analyze.ts";
+
+/** The rule file, at the analysis root (ADR-0009). */
+export const BLUEPRINT_FILE = "blueprint.yml";
 
 /** Tool state and dependencies: skipped at any depth. */
 export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [".git", ".gradle", ".idea", ".mvn", ".vscode", "node_modules"];
@@ -31,10 +36,11 @@ export interface CollectOptions {
   buildOutputDirs?: readonly string[];
 }
 
-export function collectJavaSources(root: string, options: CollectOptions = {}): SourceFile[] {
+/** Root-relative "/" paths of the .java files under `root`, sorted. Reads no file contents. */
+export function listJavaFiles(root: string, options: CollectOptions = {}): string[] {
   const excluded = new Set(options.excludeDirs ?? DEFAULT_EXCLUDED_DIRS);
   const buildOutput = new Set(options.buildOutputDirs ?? DEFAULT_BUILD_OUTPUT_DIRS);
-  const files: SourceFile[] = [];
+  const files: string[] = [];
   const walk = (dir: string, underSrc: boolean) => {
     const entries = readdirSync(dir, { withFileTypes: true });
     const isModuleRoot =
@@ -47,15 +53,53 @@ export function collectJavaSources(root: string, options: CollectOptions = {}): 
         if (excluded.has(entry.name) || (isModuleRoot && buildOutput.has(entry.name))) continue;
         walk(full, underSrc || entry.name === "src");
       } else if (entry.isFile() && entry.name.endsWith(".java")) {
-        const content = readFileSync(full, "utf8").replace(/^\uFEFF/, "");
-        files.push({ path: relative(root, full).split(sep).join("/"), content });
+        files.push(relative(root, full).split(sep).join("/"));
       }
     }
   };
   walk(root, false);
-  return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+function readSources(root: string, paths: readonly string[]): SourceFile[] {
+  return paths.map((path) => ({ path, content: readFileSync(join(root, path), "utf8").replace(/^\uFEFF/, "") }));
+}
+
+export function collectJavaSources(root: string, options: CollectOptions = {}): SourceFile[] {
+  return readSources(root, listJavaFiles(root, options));
+}
+
+/** Every .java file under the root, whatever blueprint.yml says. */
 export async function analyzeJavaProject(root: string, options: CollectOptions = {}): Promise<DependencyGraph> {
   return analyzeJavaSources(collectJavaSources(root, options));
+}
+
+export interface ProjectAnalysis {
+  graph: DependencyGraph;
+  /**
+   * The root's blueprint.yml, absent when there is none. When it is valid, the graph covers only
+   * its project scope; when it is not (or its scope holds no file), the graph covers the whole root.
+   */
+  blueprint?: BlueprintResult;
+}
+
+/** The project as both tools see it (ADR-0010): blueprint.yml first, then the files in its scope. */
+export async function analyzeProject(root: string, options: CollectOptions = {}): Promise<ProjectAnalysis> {
+  const path = join(root, BLUEPRINT_FILE);
+  let text: string | undefined;
+  try {
+    if (statSync(path).isFile()) text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const paths = listJavaFiles(root, options);
+  if (text === undefined) return { graph: await analyzeJavaSources(readSources(root, paths)) };
+  let blueprint = parseBlueprint(text);
+  let selected = paths;
+  if (blueprint.ok) {
+    const scope = scopeFiles(paths, blueprint.blueprint.project);
+    if ("problems" in scope) blueprint = { ok: false, problems: scope.problems };
+    else selected = scope.files;
+  }
+  return { graph: await analyzeJavaSources(readSources(root, selected)), blueprint };
 }

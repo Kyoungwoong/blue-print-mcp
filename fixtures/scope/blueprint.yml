@@ -1,0 +1,17 @@
+# Scope fixture (ADR-0010): only main sources of both modules, without generated code.
+version: 1
+
+project:
+  sourceRoots: ["*/src/main/java"]
+  exclude: ["**/generated/**"]
+
+layers:
+  app: { packages: ["app.."] }
+  lib: { packages: ["lib.."] }
+
+rules:
+  - id: lib-below-app
+    type: layers
+    allow:
+      app: [lib]
+      lib: []

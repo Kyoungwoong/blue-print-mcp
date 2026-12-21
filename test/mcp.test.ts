@@ -11,7 +11,8 @@ import { renderDependencyGraph } from "../src/core/output/graph-view.ts";
 import type { DependencyGraph } from "../src/index.ts";
 import { transportErrorLine } from "../src/mcp/log.ts";
 import { createServer, type ServerOptions } from "../src/mcp/server.ts";
-import { analyzeJavaProject } from "../src/project.ts";
+import { renderMissingBlueprint, renderViolations } from "../src/core/output/violation-view.ts";
+import { analyzeJavaProject, analyzeProject } from "../src/project.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const fixture = (name: string) => join(repo, "fixtures", name);
@@ -50,7 +51,7 @@ describe("MCP adapter", () => {
     const { client, close } = await connect();
     const { tools } = await client.listTools();
     await close();
-    assert.deepEqual(tools.map((t) => t.name), ["get_dependency_graph"]);
+    assert.deepEqual(tools.map((t) => t.name), ["get_dependency_graph", "detect_architecture_violation"]);
     const tool = tools[0]!;
     assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
     const schema = tool.inputSchema as { properties: Record<string, { type?: string; enum?: string[]; minimum?: number; maximum?: number }>; required?: string[] };
@@ -66,7 +67,7 @@ describe("MCP adapter", () => {
 
   test("a call returns the output layer's text unchanged, analyzing the server's root", async () => {
     const roots: string[] = [];
-    const { client, close } = await connect({ analyze: (root) => { roots.push(root); return analyzeJavaProject(root); } });
+    const { client, close } = await connect({ analyze: (root) => { roots.push(root); return analyzeProject(root); } });
     const result = await client.callTool({ name: "get_dependency_graph", arguments: { section: "cycles" } });
     await close();
     assert.deepEqual(roots, [fixture("cycles")]);
@@ -78,7 +79,7 @@ describe("MCP adapter", () => {
 
   test("every parameter reaches the output layer, and a cursor continues across calls", async () => {
     const graph = bigGraph();
-    const { client, close } = await connect({ analyze: async () => graph });
+    const { client, close } = await connect({ analyze: async () => ({ graph }) });
     const first = await client.callTool({ name: "get_dependency_graph", arguments: { namespaces: ["p1", "p2"], section: "dependencies", budget: 5000 } });
     const direct = renderDependencyGraph(graph, { query: { namespaces: ["p1", "p2"], section: "dependencies" }, budget: 5000 });
     assert.equal(textOf(first), direct.text);
@@ -104,7 +105,7 @@ describe("MCP adapter", () => {
 
   test("arguments of the wrong shape are rejected before any analysis", async () => {
     let analyses = 0;
-    const { client, close } = await connect({ analyze: async () => { analyses++; return bigGraph(); } });
+    const { client, close } = await connect({ analyze: async () => { analyses++; return { graph: bigGraph() }; } });
     for (const args of [{ budget: 100 }, { budget: 5000.5 }, { section: "bogus" }, { namespaces: "p1" }]) {
       const result = await client.callTool({ name: "get_dependency_graph", arguments: args });
       assert.equal(result.isError, true, JSON.stringify(args));
@@ -115,7 +116,7 @@ describe("MCP adapter", () => {
 
   test("an unknown argument name is rejected, so a typo cannot silently widen the result", async () => {
     let analyses = 0;
-    const { client, close } = await connect({ analyze: async () => { analyses++; return bigGraph(); } });
+    const { client, close } = await connect({ analyze: async () => { analyses++; return { graph: bigGraph() }; } });
     const result = await client.callTool({ name: "get_dependency_graph", arguments: { namespace: ["p1"] } });
     await close();
     assert.equal(result.isError, true);
@@ -141,6 +142,80 @@ describe("MCP adapter", () => {
     );
     assert.equal(logs.length, 1);
     assert.match(logs[0]!, /^get_dependency_graph: analysis failed: Error: EACCES[^]*\n\s+at /);
+  });
+});
+
+describe("detect_architecture_violation (ADR-0010)", () => {
+  test("is listed read-only with its parameters, and rejects unknown ones", async () => {
+    const { client, close } = await connect({ root: fixture("rules") });
+    const { tools } = await client.listTools();
+    const tool = tools.find((t) => t.name === "detect_architecture_violation")!;
+    assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
+    const schema = tool.inputSchema as { properties: Record<string, { enum?: string[] }>; additionalProperties?: unknown };
+    assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "namespaces", "rules", "severity"]);
+    assert.deepEqual(schema.properties.severity?.enum, ["error", "warning"]);
+    assert.equal(schema.additionalProperties, false);
+    const typo = await client.callTool({ name: "detect_architecture_violation", arguments: { rule: ["layer-direction"] } });
+    await close();
+    assert.equal(typo.isError, true);
+  });
+
+  test("returns the violation view's text unchanged, every parameter passed through", async () => {
+    const project = await analyzeProject(fixture("rules"));
+    assert.ok(project.blueprint?.ok);
+    const { client, close } = await connect({ root: fixture("rules") });
+    const all = await client.callTool({ name: "detect_architecture_violation", arguments: {} });
+    const narrowed = await client.callTool({
+      name: "detect_architecture_violation",
+      arguments: { rules: ["module-boundary"], severity: "error", namespaces: ["com.shop.order.."], budget: 5000 },
+    });
+    await close();
+    assert.equal(all.isError ?? false, false);
+    assert.equal(textOf(all), renderViolations(project.graph, project.blueprint.blueprint).text);
+    assert.match(textOf(all), /^Architecture check: 6 violations /);
+    const direct = renderViolations(project.graph, project.blueprint.blueprint, {
+      query: { rules: ["module-boundary"], severity: "error", namespaces: ["com.shop.order.."] },
+      budget: 5000,
+    });
+    assert.equal(textOf(narrowed), direct.text);
+    assert.match(textOf(narrowed), /Scope: rules=\["module-boundary"\] severity="error" namespaces=\["com\.shop\.order\.\."\]\./);
+  });
+
+  test("without blueprint.yml: an error that says how to write one", async () => {
+    const { client, close } = await connect({ root: fixture("cycles") });
+    const result = await client.callTool({ name: "detect_architecture_violation", arguments: {} });
+    await close();
+    assert.equal(result.isError, true);
+    assert.equal(textOf(result), renderMissingBlueprint(await analyzeJavaProject(fixture("cycles"))).text);
+  });
+
+  test("a broken blueprint.yml: the rule tool lists the problems, the graph tool still answers and says so", async () => {
+    const graph = bigGraph();
+    const blueprint = { ok: false as const, problems: [{ line: 3, path: "layers.web", message: "must be a mapping (key: value)." }] };
+    const { client, close } = await connect({ analyze: async () => ({ graph, blueprint }) });
+    const rules = await client.callTool({ name: "detect_architecture_violation", arguments: {} });
+    const deps = await client.callTool({ name: "get_dependency_graph", arguments: {} });
+    await close();
+    assert.equal(rules.isError, true);
+    assert.equal(
+      textOf(rules),
+      [
+        "Error (invalid-blueprint): blueprint.yml has 1 problem, so no rule was checked.",
+        "Next: Fix the problems below in blueprint.yml (line and key path given), then call again.",
+        "",
+        "blueprint.yml:3 layers.web: must be a mapping (key: value).",
+      ].join("\n"),
+    );
+    assert.equal(deps.isError ?? false, false);
+    assert.equal(textOf(deps), renderDependencyGraph(graph, { note: "blueprint.yml has 1 problem, so its project scope is not applied." }).text);
+    assert.match(textOf(deps).split("\n")[0]!, /blueprint\.yml has 1 problem, so its project scope is not applied\./);
+  });
+
+  test("with a valid blueprint.yml, the graph tool sees only its scope", async () => {
+    const { client, close } = await connect({ root: fixture("scope") });
+    const deps = await client.callTool({ name: "get_dependency_graph", arguments: {} });
+    await close();
+    assert.match(textOf(deps), /^Dependency graph: 2 files, 2 source types in 2 packages/);
   });
 });
 
@@ -216,6 +291,20 @@ describe("transport error log line", () => {
     };
     assert.equal(transportErrorLine(hostile), "blue-print-mcp: transport error: (unprintable error)\n");
     assert.equal(transportErrorLine(Object.create(null)), "blue-print-mcp: transport error: (unprintable error)\n");
+    // A name that cannot be read does not hide a readable message.
+    const badName = new Error("readable");
+    Object.defineProperty(badName, "name", {
+      get() {
+        throw new Error("boom");
+      },
+    });
+    assert.equal(transportErrorLine(badName), "blue-print-mcp: transport error: readable\n");
+  });
+
+  test("a message that is empty after trimming still says something", () => {
+    for (const value of [{ message: "" }, { message: "  " }, "", "   "]) {
+      assert.equal(transportErrorLine(value), "blue-print-mcp: transport error: (empty error)\n", JSON.stringify(value));
+    }
   });
 });
 

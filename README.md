@@ -2,7 +2,7 @@
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
-**상태:** Phase 2 진행 중 (최소 MCP 서버). Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, 첫 MCP 도구 `get_dependency_graph`를 stdio 서버로 제공합니다.
+**상태:** Phase 2 진행 중 (최소 MCP 서버). Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`와 `detect_architecture_violation`을 stdio 서버로 제공합니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
 
 ---
 
@@ -62,6 +62,8 @@ npm install && npm run build
 
 도구는 그 디렉터리만 읽고, 경로를 매개변수로 받지 않습니다 ([ADR-0008](docs/adr/0008-mcp-server-adapter.md)).
 
+그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`(기본 `src/main/java`)와 `exclude` 범위의 `.java`만 분석합니다.** 멀티 모듈 프로젝트처럼 소스가 모듈 디렉터리 아래에 있으면 `sourceRoots: ["*/src/main/java"]`처럼 적습니다. 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
+
 ---
 
 ## 제공할 MCP Tool (계획)
@@ -69,7 +71,7 @@ npm install && npm run build
 | Tool | 기능 | 우선순위 |
 |---|---|---|
 | `get_dependency_graph` | 패키지·클래스 의존관계 조회 | Phase 2 (제공 중) |
-| `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 |
+| `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 (제공 중) |
 | `analyze_change_impact` | Git diff 기반 변경 영향 범위 분석 | Phase 3 |
 | `compare_architecture` | 이전 스냅샷과 현재 구조 비교 | Phase 4 |
 | `analyze_architecture` | 위 결과를 묶은 프로젝트 아키텍처 요약 | Phase 4 |
