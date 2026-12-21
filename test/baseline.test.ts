@@ -89,6 +89,7 @@ describe("the baseline file (ADR-0016)", () => {
     assert.equal(problem('{"version": 2, "violations": []}'), "version must be 1, got 2");
     assert.equal(problem('{"violations": []}'), "version must be 1, got none");
     assert.equal(problem('{"version": 1}'), "violations must be a list");
+    assert.equal(problem('{"version": 1, "violations": [], "createdAt": "2026-01-01"}'), 'has an unknown field "createdAt"');
     assert.equal(problem(fileOf([LINES.util, '{"rule": "r", "kind": "layer", "from": "a.B"}'])), "violations[1] (kind layer) needs from and to");
     assert.equal(problem(fileOf(['{"rule": "r", "kind": "cycle", "from": "a", "to": "b"}'])), "violations[0] (kind cycle) needs level class, package, module");
     assert.equal(problem(fileOf(['{"rule": "r", "kind": "unassigned", "axis": "layer"}'])), "violations[0] (kind unassigned) needs type");
@@ -121,6 +122,15 @@ describe("matching the report against the baseline (ADR-0016)", () => {
       cycle.edges.filter((e) => applied.isNewEdge(cycle, e)).map((e) => [e.from, e.to]),
       [[VIEW, ORDER]],
     );
+  });
+
+  test("a cycle that shrank stays frozen, and only the edge it lost is stale", async () => {
+    // A frozen cycle through a third type (Order -> OrderView -> Invoice -> Order) lost Invoice.
+    const lost = `{"rule": "no-type-cycles", "kind": "cycle", "level": "class", "from": "${VIEW}", "to": "${INVOICE}"}`;
+    const applied = applyBaseline(await fixtureReport(), entries(fileOf([LINES.invoice, LINES.order, LINES.cycleOut, LINES.cycleBack, lost, LINES.util])));
+    assert.deepEqual(applied.fresh, []);
+    assert.equal(applied.frozen.length, 4);
+    assert.deepEqual(applied.stale, [{ rule: "no-type-cycles", kind: "cycle", level: "class", from: VIEW, to: INVOICE }]);
   });
 
   test("an unassigned class is new when its type is not frozen", async () => {
@@ -187,6 +197,27 @@ describe("detect_architecture_violation with a baseline (ADR-0016)", () => {
     assert.match(text, /com\.shop\.domain\.Order -> com\.shop\.web\.OrderView -> com\.shop\.domain\.Order \(1 new edge since the baseline\)/);
     assert.match(text, /com\.shop\.web\.OrderView -> com\.shop\.domain\.Order x2 \(new\)/);
     assert.ok(!/com\.shop\.domain\.Order -> com\.shop\.web\.OrderView x2 \(new\)/.test(text), text);
+  });
+
+  test("a package cycle is keyed by package edges, and its new edge is marked", async () => {
+    const root = project(
+      fileOf([
+        LINES.invoice,
+        LINES.order,
+        `{"rule": "no-package-cycles", "kind": "cycle", "level": "package", "from": "com.shop.domain", "to": "com.shop.web"}`,
+        LINES.cycleOut,
+        LINES.cycleBack,
+        LINES.util,
+      ]),
+    );
+    writeFileSync(join(root, "blueprint.yml"), readFileSync(join(root, "blueprint.yml"), "utf8") + "\n  - id: no-package-cycles\n    type: no-cycles\n    level: package\n");
+    const analysis = await analyzeProject(root);
+    assert.ok(analysis.blueprint?.ok && analysis.baseline);
+    const text = renderViolations(analysis.graph, analysis.blueprint.blueprint, { baseline: analysis.baseline }).text;
+    assert.match(text, /^Architecture check: 1 new violation \(1 error, 0 warnings\) /);
+    assert.match(text, /2 packages: com\.shop\.domain -> com\.shop\.web -> com\.shop\.domain \(1 new edge since the baseline\)/);
+    assert.match(text, /- com\.shop\.web -> com\.shop\.domain \(\d+ type edges?\) \(new\)/);
+    assert.match(text, /- com\.shop\.domain -> com\.shop\.web \(\d+ type edges?\)\n/);
   });
 
   test("stale entries are reported with what rerunning the command does", async () => {
@@ -281,6 +312,14 @@ describe("the baseline command (ADR-0016)", () => {
     assert.equal(result.code, 0);
     assert.match(result.lines[1]!, /^The previous file could not be used \(not valid JSON .*\), so it was overwritten and what was added or removed is not counted\.$/);
     assert.equal(readFileSync(join(root, FILE), "utf8"), FULL);
+  });
+
+  test("says when the analysis was incomplete, since what it did not see is not frozen", async () => {
+    const root = project();
+    writeFileSync(join(root, "src/main/java/com/shop/domain/Broken.java"), "package com.shop.domain;\npublic class Broken {\n");
+    const result = await writeBaseline(root);
+    assert.equal(result.code, 0);
+    assert.match(result.lines[2]!, /^Incomplete: 1 file with syntax errors.* Violations the analysis did not see are not frozen\.$/);
   });
 
   test("writes nothing without blueprint.yml", async () => {

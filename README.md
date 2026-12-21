@@ -81,6 +81,7 @@ node /path/to/blue-print-mcp/dist/cli/main.js baseline --root /path/to/java-proj
 - `detect_architecture_violation`은 요약에 동결된 수를 적고, `baseline: "all"`이면 동결된 위반도 `(frozen)`을 붙여 보여 줍니다. 고쳐져서 맞는 위반이 없는 항목은 "stale baseline entries"로 알립니다. baseline 명령을 다시 실행하면 그 항목이 빠지지만, 그때 있는 새 위반도 함께 동결됩니다.
 - 파일을 읽지 못하면(JSON 오류, 모르는 `version`, 항목 형식 오류) 기준선 없이 모든 위반을 보여 주고, 그 이유를 한 줄로 알립니다.
 - MCP 도구와 hook은 이 파일을 쓰지 않습니다. 동결은 사람이 정합니다.
+- **이 명령을 에이전트에게 실행시키지 마세요**(권한 허용 목록에도 넣지 않습니다). 에이전트가 실행하면 방금 만든 위반까지 동결되어 보고에서 사라집니다. 막는 장치는 이 안내와 리뷰뿐이므로, PR에서 `blueprint-baseline.json`의 diff를 확인합니다.
 
 ### 에이전트 hook (Claude Code)
 

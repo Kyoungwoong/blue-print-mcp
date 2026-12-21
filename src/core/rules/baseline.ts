@@ -119,6 +119,8 @@ export function parseBaseline(text: string): BaselineResult {
     return { ok: false, problem: `not valid JSON (${(error as Error).message})` };
   }
   if (!isObject(data)) return { ok: false, problem: "not a JSON object" };
+  const extra = Object.keys(data).find((k) => k !== "version" && k !== "violations");
+  if (extra !== undefined) return { ok: false, problem: `has an unknown field ${JSON.stringify(extra)}` };
   if (data.version !== BASELINE_VERSION) return { ok: false, problem: `version must be ${BASELINE_VERSION}, got ${JSON.stringify(data.version) ?? "none"}` };
   if (!Array.isArray(data.violations)) return { ok: false, problem: "violations must be a list" };
   const entries: BaselineEntry[] = [];

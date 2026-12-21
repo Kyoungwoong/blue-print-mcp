@@ -4,6 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BASELINE_FILE, entriesOf, entryKey, serializeBaseline } from "../core/rules/baseline.ts";
+import { incompleteness } from "../core/output/common.ts";
 import { checkRules } from "../core/rules/engine.ts";
 import { analyzeProject, BLUEPRINT_FILE, type CollectOptions, readBaseline } from "../project.ts";
 
@@ -39,12 +40,15 @@ export async function writeBaseline(root: string, options: CollectOptions = {}):
   writeFileSync(join(root, BASELINE_FILE), serializeBaseline(violations), "utf8");
 
   const written = `Wrote ${BASELINE_FILE}: ${plural(keys.size, "entry", "entries")} freezing ${plural(violations.length, "violation")}.`;
-  if (!before) return { code: 0, lines: [written, "It is new: commit it with blueprint.yml."] };
+  // An incomplete graph may hide violations that are frozen out of sight: said, not refused.
+  const incomplete = incompleteness(project.graph);
+  const note = incomplete ? [`${incomplete} Violations the analysis did not see are not frozen.`] : [];
+  if (!before) return { code: 0, lines: [written, "It is new: commit it with blueprint.yml.", ...note] };
   if (!before.ok) {
-    return { code: 0, lines: [written, `The previous file could not be used (${before.problem}), so it was overwritten and what was added or removed is not counted.`] };
+    return { code: 0, lines: [written, `The previous file could not be used (${before.problem}), so it was overwritten and what was added or removed is not counted.`, ...note] };
   }
   const old = new Set(before.entries.map(entryKey));
   const added = [...keys].filter((k) => !old.has(k)).length;
   const removed = [...old].filter((k) => !keys.has(k)).length;
-  return { code: 0, lines: [written, `${added} added, ${removed} removed since the previous file.`] };
+  return { code: 0, lines: [written, `${added} added, ${removed} removed since the previous file.`, ...note] };
 }
