@@ -6,8 +6,8 @@ import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SOURCE_ROOTS } from "../src/core/rules/config.ts";
-import { scopeFiles } from "../src/core/rules/scope.ts";
-import { analyzeProject, listJavaFiles } from "../src/project.ts";
+import { isTestSource, scopeFiles } from "../src/core/rules/scope.ts";
+import { analyzeImpactProject, analyzeProject, listJavaFiles } from "../src/project.ts";
 
 const fixture = (name: string) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 const sourceTypes = (ids: { id: string; origin: string }[]) => ids.filter((n) => n.origin === "source").map((n) => n.id);
@@ -163,5 +163,110 @@ describe("analyzeProject (ADR-0010)", () => {
   test("a directory named blueprint.yml is no blueprint", async () => {
     const root = write(join(temp, "dir"), { "blueprint.yml/x.txt": "", "A.java": "class A {}" });
     assert.equal((await analyzeProject(root)).blueprint, undefined);
+  });
+});
+
+describe("test sources (ADR-0013)", () => {
+  test("a test source is under the first src/test/ of its path, directly in java/, outside buildSrc", () => {
+    const cases: [string, boolean][] = [
+      ["src/test/java/a/T.java", true],
+      ["app/src/test/java/a/T.java", true],
+      ["svc/order/src/test/java/T.java", true],
+      ["src/main/java/a/A.java", false],
+      ["src/test/kotlin/a/T.java", false],
+      ["src/test/java.java", false],
+      // a fixture project inside test resources: the first src/test/ is followed by resources/
+      ["app/src/test/resources/p/src/test/java/f/F.java", false],
+      ["buildSrc/src/test/java/b/T.java", false],
+      ["x/buildSrc/src/test/java/b/T.java", true],
+      ["mysrc/test/java/T.java", false],
+    ];
+    for (const [path, expected] of cases) assert.equal(isTestSource(path), expected, path);
+  });
+});
+
+describe("analyzeImpactProject (ADR-0013)", () => {
+  const temp = mkdtempSync(join(tmpdir(), "bp-impact-"));
+  after(() => rmSync(temp, { recursive: true, force: true }));
+  const write = (root: string, files: Record<string, string>) => {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), content);
+    }
+    return root;
+  };
+  const tree = {
+    "src/main/java/a/A.java": "package a; public class A {}",
+    "src/main/java/a/gen/G.java": "package a.gen; class G {}",
+    "src/test/java/a/AT.java": "package a; class AT { A a; }",
+    "src/test/resources/p/src/test/java/f/F.java": "package f; class F {}",
+    "buildSrc/src/test/java/b/BT.java": "package b; class BT {}",
+    "notes.txt": "x",
+  };
+  const kinds = (result: Awaited<ReturnType<typeof analyzeImpactProject>>) =>
+    "outside" in result ? result : result.changed.map((c) => `${c.status} ${c.path}`);
+
+  test("the scope plus the test sources, which exclude does not remove", async () => {
+    const root = write(join(temp, "scoped"), {
+      ...tree,
+      "blueprint.yml": "version: 1\nproject:\n  sourceRoots: [src/main/java]\n  exclude: ['**/gen/**', '**/src/test/**']\nlayers:\n  a: { packages: ['a..'] }\n",
+    });
+    const result = await analyzeImpactProject(root, ["src/main/java/a/A.java"]);
+    assert.ok(!("outside" in result));
+    assert.equal(result.blueprint?.ok, true);
+    assert.deepEqual(sourceTypes(result.graph.nodes).sort(), ["a.A", "a.AT"]);
+  });
+
+  test("without a blueprint the whole root, where a fixture project in test resources is not a test", async () => {
+    const root = write(join(temp, "bare"), tree);
+    const result = await analyzeImpactProject(root, ["src/main/java/a/A.java"]);
+    assert.ok(!("outside" in result));
+    assert.equal(result.blueprint, undefined);
+    assert.deepEqual(sourceTypes(result.graph.nodes).sort(), ["a.A", "a.AT", "a.gen.G", "b.BT", "f.F"]);
+  });
+
+  test("test sources are marked, so a test type does not change what main code resolves to", async () => {
+    const root = write(join(temp, "marked"), {
+      "src/main/java/a/Repo.java": "package a; public class Repo {}",
+      "src/main/java/s/Service.java": "package s; import a.*; class Service { Repo r; }",
+      "src/test/java/s/Repo.java": "package s; class Repo {}",
+    });
+    const result = await analyzeImpactProject(root, ["src/main/java/a/Repo.java"]);
+    assert.ok(!("outside" in result));
+    assert.deepEqual(result.graph.edges.map((e) => `${e.from} -> ${e.to}`), ["s.Service -> a.Repo"]);
+  });
+
+  test("changed paths: relative or absolute, either separator, each counted once, with what the analysis knows of it", async () => {
+    const root = write(join(temp, "changed"), {
+      ...tree,
+      "blueprint.yml": "version: 1\nproject:\n  sourceRoots: [src/main/java]\n  exclude: ['**/gen/**']\nlayers:\n  a: { packages: ['a..'] }\n",
+    });
+    const result = await analyzeImpactProject(root, [
+      "src/main/java/a/A.java",
+      join(root, "src", "main", "java", "a", "A.java"),
+      "src\\test\\java\\a\\AT.java",
+      "./src/main/java/a/../a/gen/G.java",
+      "src/main/java/a/Gone.java",
+      "notes.txt",
+    ]);
+    assert.deepEqual(kinds(result), [
+      "analyzed src/main/java/a/A.java",
+      "analyzed src/test/java/a/AT.java",
+      "outside-scope src/main/java/a/gen/G.java",
+      "missing src/main/java/a/Gone.java",
+      "not-source notes.txt",
+    ]);
+  });
+
+  test("letter case of a changed path is ignored on Windows", { skip: process.platform !== "win32" && "Windows only" }, async () => {
+    const root = write(join(temp, "case"), tree);
+    const result = await analyzeImpactProject(root, ["SRC/Main/java/a/A.java", "src/main/java/a/A.java"]);
+    assert.deepEqual(kinds(result), ["analyzed src/main/java/a/A.java"]);
+  });
+
+  test("a path outside the root is refused before any analysis", async () => {
+    const root = write(join(temp, "outside"), tree);
+    const result = await analyzeImpactProject(root, ["src/main/java/a/A.java", "../elsewhere/X.java", join(temp, "Y.java"), "."]);
+    assert.deepEqual(result, { outside: ["../elsewhere/X.java", join(temp, "Y.java"), "."] });
   });
 });

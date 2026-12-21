@@ -2,7 +2,7 @@
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
-**상태:** Phase 2 완료 (최소 MCP 서버 + 도그푸딩), 다음은 Phase 3. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`와 `detect_architecture_violation`을 stdio 서버로 제공합니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
+**상태:** Phase 3 진행 중. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`를 stdio 서버로 제공합니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
 
 ---
 
@@ -64,6 +64,8 @@ npm install && npm run build
 
 그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`와 `exclude` 범위의 `.java`만 분석합니다.** 둘 다 쓰지 않으면 모든 깊이의 `src/main/java`(`**/src/main/java`)에서 테스트 소스(`**/src/test/**`)와 Gradle `buildSrc`를 뺀 범위이므로, 단일 모듈과 멀티 모듈 모두 그대로 동작합니다. `sourceRoots`나 `exclude`를 쓰면 그 범위가 그대로 쓰이고 기본 제외는 적용되지 않으니, 필요하면 함께 적습니다([ADR-0012](docs/adr/0012-default-source-roots.md)). 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
 
+`analyze_change_impact`는 바뀐 파일 경로 목록(`git diff --name-only`의 출력 등)을 받아, 그 파일의 타입에 직접 의존하는 타입(위치 포함), 돌려 볼 테스트 타입, 더 멀리 닿는 타입(거리와 경유 타입)을 씁니다. 이 도구만 위 범위에 테스트 소스(경로에서 처음 나오는 `src/test/` 바로 뒤가 `java/`인 파일, `buildSrc` 제외)를 더해 분석하며, 테스트가 아닌 코드는 테스트 타입을 보지 않는 것으로 해석합니다. 영향은 타입 단위라서 타입의 어느 부분이 바뀌었든 의존하는 타입을 모두 씁니다([ADR-0013](docs/adr/0013-change-impact-tool.md)).
+
 ---
 
 ## 제공할 MCP Tool (계획)
@@ -72,7 +74,7 @@ npm install && npm run build
 |---|---|---|
 | `get_dependency_graph` | 패키지·클래스 의존관계 조회 | Phase 2 (제공 중) |
 | `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 (제공 중) |
-| `analyze_change_impact` | Git diff 기반 변경 영향 범위 분석 | Phase 3 |
+| `analyze_change_impact` | 바뀐 파일 목록에서 영향받는 타입과 돌려 볼 테스트 찾기 | Phase 3 (제공 중) |
 | `compare_architecture` | 이전 스냅샷과 현재 구조 비교 | Phase 4 |
 | `analyze_architecture` | 위 결과를 묶은 프로젝트 아키텍처 요약 | Phase 4 |
 | `check_document_drift` | 설계 문서와 실제 구현 간 불일치 확인 | Phase 5 |

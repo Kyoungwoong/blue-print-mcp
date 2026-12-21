@@ -1,10 +1,11 @@
 // File-system entry point: collect a project's .java files and analyze them.
 // Reads only .java files under the given root and the root's blueprint.yml (ADR-0005, ADR-0010).
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DependencyGraph } from "./core/graph.ts";
+import type { ChangedFile } from "./core/impact.ts";
 import { type BlueprintResult, parseBlueprint } from "./core/rules/config.ts";
-import { scopeFiles } from "./core/rules/scope.ts";
+import { isTestSource, scopeFiles } from "./core/rules/scope.ts";
 import { analyzeJavaSources, type SourceFile } from "./lang/java/analyze.ts";
 
 /** The rule file, at the analysis root (ADR-0009). */
@@ -83,8 +84,8 @@ export interface ProjectAnalysis {
   blueprint?: BlueprintResult;
 }
 
-/** The project as both tools see it (ADR-0010): blueprint.yml first, then the files in its scope. */
-export async function analyzeProject(root: string, options: CollectOptions = {}): Promise<ProjectAnalysis> {
+/** blueprint.yml (when there is one) and the .java files both tools analyze: its scope when it is valid, else all. */
+function loadScope(root: string, options: CollectOptions) {
   const path = join(root, BLUEPRINT_FILE);
   let text: string | undefined;
   try {
@@ -93,7 +94,7 @@ export async function analyzeProject(root: string, options: CollectOptions = {})
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   const paths = listJavaFiles(root, options);
-  if (text === undefined) return { graph: await analyzeJavaSources(readSources(root, paths)) };
+  if (text === undefined) return { paths, selected: paths };
   let blueprint = parseBlueprint(text);
   let selected = paths;
   if (blueprint.ok) {
@@ -101,5 +102,70 @@ export async function analyzeProject(root: string, options: CollectOptions = {})
     if ("problems" in scope) blueprint = { ok: false, problems: scope.problems };
     else selected = scope.files;
   }
-  return { graph: await analyzeJavaSources(readSources(root, selected)), blueprint };
+  return { paths, selected, blueprint };
+}
+
+const withBlueprint = (graph: DependencyGraph, blueprint: BlueprintResult | undefined): ProjectAnalysis => (blueprint ? { graph, blueprint } : { graph });
+
+/** The project as both tools see it (ADR-0010): blueprint.yml first, then the files in its scope. */
+export async function analyzeProject(root: string, options: CollectOptions = {}): Promise<ProjectAnalysis> {
+  const { selected, blueprint } = loadScope(root, options);
+  return withBlueprint(await analyzeJavaSources(readSources(root, selected)), blueprint);
+}
+
+export interface ImpactAnalysis extends ProjectAnalysis {
+  /** The changed files, each once, in the order given. */
+  changed: ChangedFile[];
+}
+
+/** Paths are compared the way the file system compares them: without letter case on Windows. */
+const pathKey = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
+
+/**
+ * Root-relative "/" paths of the changed files, each once, or the ones outside the root. A path
+ * is relative to the root or absolute inside it, with "/" or "\" separators.
+ */
+function changedPaths(root: string, files: readonly string[]): { paths: string[] } | { outside: string[] } {
+  const base = resolve(root);
+  const paths = new Map<string, string>();
+  const outside: string[] = [];
+  for (const file of files) {
+    const input = file.replaceAll("\\", "/");
+    const rel = relative(base, isAbsolute(input) ? resolve(input) : resolve(base, input));
+    if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      outside.push(file);
+      continue;
+    }
+    const path = rel.split(sep).join("/");
+    if (!paths.has(pathKey(path))) paths.set(pathKey(path), path);
+  }
+  return outside.length > 0 ? { outside } : { paths: [...paths.values()] };
+}
+
+/**
+ * The project as analyze_change_impact sees it (ADR-0013): the files both tools analyze plus the
+ * test sources, which are marked so that main code does not see their types, and the changed
+ * files classified against it. Paths outside the root are refused before any analysis.
+ */
+export async function analyzeImpactProject(root: string, files: readonly string[], options: CollectOptions = {}): Promise<ImpactAnalysis | { outside: string[] }> {
+  const given = changedPaths(root, files);
+  if ("outside" in given) return given;
+  const { paths, selected, blueprint } = loadScope(root, options);
+  const analyzed = [...new Set([...selected, ...paths.filter(isTestSource)])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const sources = readSources(root, analyzed).map((f) => (isTestSource(f.path) ? { ...f, test: true } : f));
+  const graph = await analyzeJavaSources(sources);
+  const byKey = new Map(analyzed.map((p) => [pathKey(p), p]));
+  const changed = given.paths.map((path): ChangedFile => {
+    const known = byKey.get(pathKey(path));
+    if (known) return { path: known, status: "analyzed" };
+    if (!path.endsWith(".java")) return { path, status: "not-source" };
+    let exists = false;
+    try {
+      exists = statSync(join(root, path)).isFile();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error;
+    }
+    return { path, status: exists ? "outside-scope" : "missing" };
+  });
+  return { ...withBlueprint(graph, blueprint), changed };
 }

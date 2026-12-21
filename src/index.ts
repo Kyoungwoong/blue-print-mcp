@@ -18,8 +18,19 @@ export { stronglyConnectedComponents } from "./core/scc.ts";
 export { analyzeJavaSources } from "./lang/java/analyze.ts";
 export type { SourceFile } from "./lang/java/analyze.ts";
 export { JAVA_LANG_BASELINE } from "./lang/java/java-lang.ts";
-export { analyzeJavaProject, analyzeProject, BLUEPRINT_FILE, collectJavaSources, DEFAULT_BUILD_OUTPUT_DIRS, DEFAULT_EXCLUDED_DIRS, listJavaFiles } from "./project.ts";
-export type { CollectOptions, ProjectAnalysis } from "./project.ts";
+export {
+  analyzeImpactProject,
+  analyzeJavaProject,
+  analyzeProject,
+  BLUEPRINT_FILE,
+  collectJavaSources,
+  DEFAULT_BUILD_OUTPUT_DIRS,
+  DEFAULT_EXCLUDED_DIRS,
+  listJavaFiles,
+} from "./project.ts";
+export type { CollectOptions, ImpactAnalysis, ProjectAnalysis } from "./project.ts";
+export { computeChangeImpact, UNMAPPED_ORDER } from "./core/impact.ts";
+export type { ChangedFile, ChangeImpact, DirectDependents, ImpactedType, UnmappedReason } from "./core/impact.ts";
 export { canonicalParams, decodeCursor, encodeCursor, MAX_PARAMS_BYTES } from "./core/output/cursor.ts";
 export type { CursorState } from "./core/output/cursor.ts";
 export {
@@ -44,7 +55,7 @@ export type {
 export { renderDependencyGraph } from "./core/output/graph-view.ts";
 export { EXAMPLE_BLUEPRINT, renderBlueprintProblems, renderMissingBlueprint, renderViolations } from "./core/output/violation-view.ts";
 export type { SeverityFilter, ViolationOutputOptions, ViolationQuery } from "./core/output/violation-view.ts";
-export { scopeFiles } from "./core/rules/scope.ts";
+export { isTestSource, scopeFiles } from "./core/rules/scope.ts";
 export { DEFAULT_EXCLUDE, DEFAULT_SOURCE_ROOTS, parseBlueprint, UNASSIGNED_RULE } from "./core/rules/config.ts";
 export type {
   Blueprint,
@@ -78,3 +89,5 @@ export type {
 } from "./core/rules/engine.ts";
 export { nameMatcher, namespaceMatcher, namespacePatternError, pathMatcher, pathPatternError } from "./core/rules/pattern.ts";
 export type { GraphOutputOptions, GraphQuery, GraphSection } from "./core/output/graph-view.ts";
+export { changedFilesError, MAX_CHANGED_FILES, renderChangeImpact, renderOutsideRoot } from "./core/output/impact-view.ts";
+export type { ImpactOutputOptions, ImpactQuery, ImpactSection } from "./core/output/impact-view.ts";

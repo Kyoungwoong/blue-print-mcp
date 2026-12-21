@@ -12,7 +12,7 @@ import type { DependencyGraph } from "../src/index.ts";
 import { transportErrorLine } from "../src/mcp/log.ts";
 import { createServer, type ServerOptions } from "../src/mcp/server.ts";
 import { renderMissingBlueprint, renderViolations } from "../src/core/output/violation-view.ts";
-import { analyzeJavaProject, analyzeProject } from "../src/project.ts";
+import { analyzeImpactProject, analyzeJavaProject, analyzeProject } from "../src/project.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const fixture = (name: string) => join(repo, "fixtures", name);
@@ -51,7 +51,7 @@ describe("MCP adapter", () => {
     const { client, close } = await connect();
     const { tools } = await client.listTools();
     await close();
-    assert.deepEqual(tools.map((t) => t.name), ["get_dependency_graph", "detect_architecture_violation"]);
+    assert.deepEqual(tools.map((t) => t.name), ["get_dependency_graph", "detect_architecture_violation", "analyze_change_impact"]);
     const tool = tools[0]!;
     assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
     const schema = tool.inputSchema as { properties: Record<string, { type?: string; enum?: string[]; minimum?: number; maximum?: number; description?: string }>; required?: string[] };
@@ -227,6 +227,92 @@ describe("detect_architecture_violation (ADR-0010)", () => {
     const deps = await client.callTool({ name: "get_dependency_graph", arguments: {} });
     await close();
     assert.match(textOf(deps), /^Dependency graph: 2 files, 2 source types in 2 packages/);
+  });
+});
+
+describe("analyze_change_impact (ADR-0013)", () => {
+  const ORDER = "src/main/java/com/shop/order/Order.java";
+
+  test("is listed read-only with files required and the narrowing parameters", async () => {
+    const { client, close } = await connect({ root: fixture("impact") });
+    const { tools } = await client.listTools();
+    await close();
+    const tool = tools.find((t) => t.name === "analyze_change_impact")!;
+    assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
+    const schema = tool.inputSchema as { properties: Record<string, { enum?: string[]; description?: string }>; required?: string[]; additionalProperties?: unknown };
+    assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "files", "namespaces", "section"]);
+    assert.deepEqual(schema.required, ["files"]);
+    assert.deepEqual(schema.properties.section?.enum, ["all", "direct", "tests", "indirect"]);
+    assert.equal(schema.additionalProperties, false);
+    assert.match(schema.properties.cursor?.description ?? "", /same files/);
+  });
+
+  test("the impact of a changed file in the server's root, tests included", async () => {
+    const { client, close } = await connect({ root: fixture("impact") });
+    const result = await client.callTool({ name: "analyze_change_impact", arguments: { files: [ORDER] } });
+    await close();
+    assert.equal(result.isError ?? false, false);
+    assert.equal(
+      textOf(result),
+      [
+        "Change impact: 1 changed file (1 type); 2 non-test types depend on them (1 direct, 1 indirect) in 2 packages; 1 test type to run.",
+        "",
+        "## com.shop.order.Order: 1 direct dependent",
+        "### <- com.shop.order (1 type)",
+        "- OrderService -> Order [uses] x2 (src/main/java/com/shop/order/OrderService.java:4, :5)",
+        "",
+        "## Tests to run: 1 test type in 1 package",
+        "### com.shop.order (1 test type)",
+        "- OrderServiceTest (distance 2 via com.shop.order.OrderService)",
+        "",
+        "## Indirect: 1 type in 1 package, distance 2",
+        "### com.shop.web (1 type)",
+        "- OrderController (distance 2 via com.shop.order.OrderService)",
+        "",
+        'Impact is per type: each type that depends on a changed type is listed, whatever part of it changed. Rule violations: detect_architecture_violation namespaces=["com.shop.order"].',
+      ].join("\n"),
+    );
+  });
+
+  test("parameters reach the view; the file list is checked before any analysis", async () => {
+    let analyses = 0;
+    const { client, close } = await connect({
+      root: fixture("impact"),
+      analyzeImpact: async (root, files) => {
+        analyses++;
+        return analyzeImpactProject(root, files);
+      },
+    });
+    const narrowed = await client.callTool({ name: "analyze_change_impact", arguments: { files: [ORDER], section: "tests", namespaces: ["com.shop.order"], budget: 5000 } });
+    assert.match(textOf(narrowed), /Scope: namespaces=\["com\.shop\.order"\] section="tests"\.\n\n## Tests to run: 1 test type/);
+    const empty = await client.callTool({ name: "analyze_change_impact", arguments: { files: [] } });
+    const many = await client.callTool({ name: "analyze_change_impact", arguments: { files: Array.from({ length: 201 }, (_, i) => `F${i}.java`) } });
+    const missing = await client.callTool({ name: "analyze_change_impact", arguments: {} });
+    await close();
+    assert.equal(analyses, 1);
+    for (const r of [empty, many, missing]) assert.equal(r.isError, true);
+    assert.match(textOf(empty), /^Error \(invalid-parameter\): files is empty\./);
+  });
+
+  test("a path outside the root is an error that names the root", async () => {
+    const { client, close } = await connect({ root: fixture("impact") });
+    const result = await client.callTool({ name: "analyze_change_impact", arguments: { files: ["../rules/blueprint.yml"] } });
+    await close();
+    assert.equal(result.isError, true);
+    assert.ok(textOf(result).startsWith(`Error (invalid-parameter): files has paths outside the project root ${fixture("impact")}: "../rules/blueprint.yml".`), textOf(result));
+  });
+
+  test("a broken blueprint.yml is said in the first line, and the whole root is analyzed", async () => {
+    const { client, close } = await connect({
+      root: fixture("impact"),
+      analyzeImpact: async (root, files) => {
+        const result = await analyzeImpactProject(root, files);
+        return "outside" in result ? result : { ...result, blueprint: { ok: false, problems: [{ line: 1, path: "version", message: "must be 1." }] } };
+      },
+    });
+    const result = await client.callTool({ name: "analyze_change_impact", arguments: { files: [ORDER] } });
+    await close();
+    assert.match(textOf(result).split("\n")[0]!, /test type to run\. blueprint\.yml has 1 problem, so its project scope is not applied\.$/);
   });
 });
 

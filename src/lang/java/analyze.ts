@@ -17,6 +17,9 @@
 //   - external wildcard imports can only yield an "external-candidate" diagnostic
 //   - fully qualified names inside expressions (`com.x.Util.call()`) are not followed; in type
 //     positions (`com.x.Order o`) they are
+// Test sources (ADR-0013): code that is not a test resolves names as if the test types did not
+// exist, as a build compiles main code without them; test code sees every type. Files that are not
+// tests are taken first, so a type declared in both keeps its main declaration.
 import {
   GraphBuilder,
   type DependencyGraph,
@@ -33,6 +36,8 @@ export interface SourceFile {
   /** Path relative to the analysis root, "/"-separated. Used in nodes and diagnostics. */
   path: string;
   content: string;
+  /** A test source: its types are invisible to the references of files that are not tests. */
+  test?: boolean;
 }
 
 type Resolution =
@@ -50,6 +55,8 @@ interface SourceIndex {
 
 interface FileScope {
   pkg: string;
+  /** The source types the file's references may resolve to (without the test types, in a file that is not a test). */
+  index: SourceIndex;
   /** The file's top-level types (member and local types are settled during extraction: `enclosed`). */
   declared: Map<string, string>;
   /** Simple name -> dotted import, for single-type and single static imports. */
@@ -77,7 +84,8 @@ function resolveQualified(name: string, index: SourceIndex): Resolution {
   return { status: "resolved", id: parts.slice(0, typeAt + 1).join(".") };
 }
 
-function resolveName(name: string, scope: FileScope, index: SourceIndex): Resolution {
+function resolveName(name: string, scope: FileScope): Resolution {
+  const index = scope.index;
   const parts = name.split(".");
   const first = parts[0]!;
 
@@ -145,12 +153,6 @@ class Inheritance {
   readonly #declarations = new Map<string, { site: DeclarationSite; index: number }>();
   /** Declaration key -> keys of its supertypes; an empty list while being worked out (cycles). */
   readonly #supertypes = new Map<string, string[]>();
-
-  readonly index: SourceIndex;
-
-  constructor(index: SourceIndex) {
-    this.index = index;
-  }
 
   add(site: DeclarationSite): void {
     site.type.declarations.forEach((decl, i) => {
@@ -228,8 +230,8 @@ class Inheritance {
     if (s.declared !== undefined) key = `${site.topId}#${s.declared}`;
     else key = this.#inheritedMember(first!, s.within, site, local);
     if (key) return rest.reduce(Inheritance.#member, key);
-    const r = resolveName(s.name, site.scope, this.index);
-    if (r.status !== "resolved" || r.full === undefined || !this.index.types.has(r.id)) return undefined;
+    const r = resolveName(s.name, site.scope);
+    if (r.status !== "resolved" || r.full === undefined || !site.scope.index.types.has(r.id)) return undefined;
     if (r.full === r.id) return `${r.id}#`;
     return r.full.startsWith(`${r.id}.`) ? `${r.id}#${r.full.slice(r.id.length + 1)}` : undefined;
   }
@@ -262,14 +264,15 @@ class Diagnostics {
 
 export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<DependencyGraph> {
   const diagnostics = new Diagnostics();
-  const parsed: { path: string; facts: JavaFileFacts }[] = [];
+  const parsed: { path: string; facts: JavaFileFacts; test: boolean }[] = [];
   let filesWithSyntaxErrors = 0;
 
   const parser = await createJavaParser();
   try {
-    for (const file of files) {
+    // Files that are not tests first: a type declared in both keeps its main declaration.
+    for (const file of [...files.filter((f) => !f.test), ...files.filter((f) => f.test)]) {
       const facts = parser.parse(file.content);
-      parsed.push({ path: file.path, facts });
+      parsed.push({ path: file.path, facts, test: file.test === true });
       if (facts.hasError) {
         filesWithSyntaxErrors++;
         diagnostics.add("syntax-error", file.path, facts.errorLine ?? 1, "File has syntax errors; dependencies were extracted from the parts that parsed.");
@@ -282,11 +285,14 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
   // Pass 1: every top-level source type becomes a node.
   const builder = new GraphBuilder();
   const index: SourceIndex = { types: new Map(), packages: new Set() };
+  // What files that are not tests see: their own types only (ADR-0013).
+  const mainIndex: SourceIndex = { types: new Map(), packages: new Set() };
   // The declarations that won their id. Keyed by declaration, not by name: a file may declare
   // the same top-level name twice, and only the first of those owns the node.
   const owned = new Set<JavaTopLevelType>();
-  for (const { path, facts } of parsed) {
+  for (const { path, facts, test } of parsed) {
     index.packages.add(facts.packageName);
+    if (!test) mainIndex.packages.add(facts.packageName);
     for (const type of facts.types) {
       const id = qualify(facts.packageName, type.name);
       if (index.types.has(id)) {
@@ -295,23 +301,24 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
         continue;
       }
       index.types.set(id, type.nestedTypes);
+      if (!test) mainIndex.types.set(id, type.nestedTypes);
       owned.add(type);
       builder.addNode({ id, name: type.name, namespace: facts.packageName, origin: "source", kind: type.kind, file: path, line: type.line });
     }
   }
 
-  const scopeOf = (facts: JavaFileFacts): FileScope => {
-    const scope: FileScope = { pkg: facts.packageName, declared: new Map(facts.types.map((t) => [t.name, t.name])), single: new Map(), wildcards: [] };
+  const scopeOf = (facts: JavaFileFacts, test: boolean): FileScope => {
+    const scope: FileScope = { pkg: facts.packageName, index: test ? index : mainIndex, declared: new Map(facts.types.map((t) => [t.name, t.name])), single: new Map(), wildcards: [] };
     for (const imp of facts.imports) {
       if (imp.isWildcard) scope.wildcards.push(imp);
       else scope.single.set(lastSegment(imp.name), imp.name);
     }
     return scope;
   };
-  const scopes = new Map(parsed.map(({ facts }) => [facts, scopeOf(facts)]));
+  const scopes = new Map(parsed.map(({ facts, test }) => [facts, scopeOf(facts, test)]));
 
   // Pass 1.5: every member type declaration, so inherited member types can be followed.
-  const inheritance = new Inheritance(index);
+  const inheritance = new Inheritance();
   for (const { facts } of parsed) {
     for (const type of facts.types) {
       if (owned.has(type)) inheritance.add({ type, topId: qualify(facts.packageName, type.name), scope: scopes.get(facts)! });
@@ -325,6 +332,12 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
     const dot = id.lastIndexOf(".");
     builder.addNode({ id, name: lastSegment(id), namespace: dot < 0 ? "" : id.slice(0, dot), origin: "external" });
   };
+  // A main reference whose name falls back to a test type's id (an import of a test-only type)
+  // does not reach that type: it is as unresolved as it is to the compiler.
+  const visible = (resolution: Resolution, scope: FileScope): Resolution =>
+    resolution.status === "resolved" && scope.index !== index && index.types.has(resolution.id) && !scope.index.types.has(resolution.id)
+      ? { status: "unresolved" }
+      : resolution;
   const record = (resolution: Resolution, path: string, line: number, name: string, weak: boolean): string | null => {
     if (weak) {
       if (resolution.status !== "resolved") return null;
@@ -369,7 +382,7 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
     for (const imp of facts.imports) {
       if (imp.isWildcard && !imp.isStatic) continue; // a package: says nothing about which type is used
       const target = imp.isStatic && !imp.isWildcard ? imp.name.slice(0, imp.name.lastIndexOf(".")) : imp.name;
-      addEdges(record(resolveQualified(target, index), path, imp.line, imp.name, false), fileTypeIds, "import", imp.line);
+      addEdges(record(visible(resolveQualified(target, scope.index), scope), path, imp.line, imp.name, false), fileTypeIds, "import", imp.line);
     }
 
     for (const type of types) {
@@ -381,7 +394,7 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
         // A type declared around the reference shadows every other meaning of its name (JLS 6.4.1),
         // and so does a member type inherited by a declaration around it.
         const owner = ref.enclosed ? from : inheritance.ownerOf(ref.name, ref.within, site, local);
-        const resolution: Resolution = owner ? { status: "resolved", id: owner } : resolveName(ref.name, scope, index);
+        const resolution: Resolution = owner ? { status: "resolved", id: owner } : visible(resolveName(ref.name, scope), scope);
         const target = record(resolution, path, ref.line, ref.name, ref.weak);
         addEdges(target, [from], ref.kind, ref.line);
         // Like every reference, a nested annotation type resolves to its top-level node (ADR-0006):

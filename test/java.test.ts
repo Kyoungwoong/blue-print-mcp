@@ -613,3 +613,67 @@ describe("project loader", () => {
     }
   });
 });
+
+describe("test sources (ADR-0013): code that is not a test does not see test types", () => {
+  const edges = (g: DependencyGraph) => g.edges.map((e) => `${e.from} -> ${e.to}`).sort();
+
+  test("a test type in a main type's package does not hide the type its wildcard import names", async () => {
+    const g = await analyzeJavaSources([
+      { path: "src/main/java/a/Repo.java", content: "package a;\nclass Repo {}" },
+      { path: "src/main/java/s/Service.java", content: "package s;\nimport a.*;\nclass Service { Repo r; }" },
+      { path: "src/test/java/s/Repo.java", content: "package s;\nclass Repo {}", test: true },
+    ]);
+    assert.deepEqual(edges(g), ["s.Service -> a.Repo"]);
+  });
+
+  test("a test type with a main type's simple name does not make a main wildcard import ambiguous", async () => {
+    const g = await analyzeJavaSources([
+      { path: "src/main/java/a/Repo.java", content: "package a;\nclass Repo {}" },
+      { path: "src/main/java/s/Service.java", content: "package s;\nimport a.*;\nimport f.*;\nclass Service { Repo r; }" },
+      { path: "src/test/java/f/Repo.java", content: "package f;\nclass Repo {}", test: true },
+    ]);
+    assert.deepEqual(edges(g), ["s.Service -> a.Repo"]);
+    assert.deepEqual(diagnostics(g), []);
+  });
+
+  test("a test type named by a main import or a qualified name is unresolved, not an edge to the test", async () => {
+    const g = await analyzeJavaSources([
+      { path: "src/main/java/s/Service.java", content: "package s;\nimport f.Fake;\nclass Service { Fake a; f.Other b; }" },
+      { path: "src/test/java/f/Fake.java", content: "package f;\nclass Fake {}", test: true },
+      { path: "src/test/java/f/Other.java", content: "package f;\nclass Other {}", test: true },
+    ]);
+    assert.deepEqual(edges(g), []);
+    assert.deepEqual(diagnostics(g), [
+      "unresolved src/main/java/s/Service.java:2 f.Fake",
+      "unresolved src/main/java/s/Service.java:3 Fake",
+      "unresolved src/main/java/s/Service.java:3 f.Other",
+    ]);
+  });
+
+  test("test code sees main and test types", async () => {
+    const g = await analyzeJavaSources([
+      { path: "src/main/java/a/Repo.java", content: "package a;\nclass Repo {}" },
+      { path: "src/test/java/a/RepoTest.java", content: "package a;\nimport f.Fake;\nclass RepoTest { Repo r; Fake f; }", test: true },
+      { path: "src/test/java/f/Fake.java", content: "package f;\nclass Fake {}", test: true },
+    ]);
+    assert.deepEqual(edges(g), ["a.RepoTest -> a.Repo", "a.RepoTest -> f.Fake"]);
+  });
+
+  test("a type declared in main and in tests keeps the main declaration, whatever the input order", async () => {
+    const g = await analyzeJavaSources([
+      { path: "src/test/java/a/Repo.java", content: "package a;\nclass Repo {}", test: true },
+      { path: "src/main/java/a/Repo.java", content: "package a;\nclass Repo {}" },
+    ]);
+    assert.equal(g.nodes.find((n) => n.id === "a.Repo")?.file, "src/main/java/a/Repo.java");
+    assert.deepEqual(diagnostics(g), ["duplicate-type src/test/java/a/Repo.java:2 a.Repo"]);
+  });
+
+  test("a main type does not inherit member types through a test supertype", async () => {
+    const g = await analyzeJavaSources([
+      { path: "src/main/java/a/Port.java", content: "package a;\nclass Port {}" },
+      { path: "src/main/java/a/Impl.java", content: "package a;\nimport f.Base;\nclass Impl extends Base { Port p; }" },
+      { path: "src/test/java/f/Base.java", content: "package f;\npublic class Base { public static class Port {} }", test: true },
+    ]);
+    assert.deepEqual(edges(g), ["a.Impl -> a.Port"]);
+  });
+});

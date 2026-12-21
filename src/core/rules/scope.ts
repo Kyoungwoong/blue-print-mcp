@@ -60,3 +60,16 @@ export function scopeFiles(paths: readonly string[], project: Blueprint["project
   }
   return { problems: [{ path: "project.sourceRoots", message: `no .java file is under ${listed}. ${hint}` }] };
 }
+
+/**
+ * Whether a root-relative "/" path is a test source (ADR-0013): the first `src/test/` directory
+ * of the path holds it in `java/`, outside a root `buildSrc/`. A fixture project in test resources
+ * (`src/test/resources/p/src/test/java/...`) is not a test source: its first `src/test/` is
+ * followed by `resources/`. The blueprint's exclude does not apply to test sources.
+ */
+export function isTestSource(path: string): boolean {
+  if (path.startsWith("buildSrc/")) return false;
+  const dirs = path.split("/").slice(0, -1);
+  const at = dirs.findIndex((d, i) => d === "src" && dirs[i + 1] === "test");
+  return at >= 0 && dirs[at + 2] === "java";
+}

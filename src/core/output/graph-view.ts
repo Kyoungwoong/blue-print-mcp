@@ -5,7 +5,6 @@ import type { Dependency, DependencyGraph, Diagnostic } from "../graph.ts";
 import {
   byList,
   byString,
-  commonPrefix,
   DIAGNOSTIC_ORDER,
   diagnosticLines,
   edgeItem,
@@ -17,6 +16,7 @@ import {
   quote,
   resolveQuery,
   show,
+  unknownNamespaces,
 } from "./common.ts";
 import { canonicalParams, MAX_PARAMS_BYTES, paramsBytes } from "./cursor.ts";
 import {
@@ -324,28 +324,7 @@ export function renderDependencyGraph(graph: DependencyGraph, options: GraphOutp
   const badBudget = budgetError(budget);
   if (badBudget) return badBudget;
   // An unknown name is an error, not a note: a note in the first line would be cut first.
-  // Names are written as the values the tool takes (JSON strings, "" for the default namespace).
-  const known = [...new Set(graph.nodes.filter((n) => n.origin === "source").map((n) => n.namespace))];
-  const unknown = effective.namespaces.filter((n) => !known.includes(n));
-  if (unknown.length > 0) {
-    const names = unknown.map(quote).join(", ");
-    if (cursor) {
-      return renderError({
-        kind: "stale-cursor",
-        message: `namespaces in this cursor no longer exist: ${names}.`,
-        next: "Call again without cursor to start from the first page.",
-      });
-    }
-    // Closest first (longest common prefix with any unknown name), so a typo's neighbour is
-    // still listed when the error cap cuts a long list.
-    const closeness = (ns: string) => Math.max(...unknown.map((u) => commonPrefix(ns, u)));
-    const ordered = known.sort((a, b) => closeness(b) - closeness(a) || byString(a, b));
-    return renderError({
-      kind: "invalid-parameter",
-      message: `namespaces has names that are not source namespaces: ${names}.`,
-      next: "Call again with namespaces from the list below (closest first), or omit namespaces.",
-      details: [`Source namespaces (${ordered.length}), closest first:`, ...(ordered.length > 0 ? ordered.map(quote) : ["(none)"])],
-    });
-  }
+  const unknown = unknownNamespaces(graph, effective.namespaces, cursor !== undefined);
+  if (unknown) return unknown;
   return renderDocument(build(graph, effective, options.note), budget, cursor);
 }
