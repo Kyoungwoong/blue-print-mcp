@@ -16,6 +16,7 @@
 | [0010](0010-detect-violation-tool.md) | `detect_architecture_violation`은 규칙별로 묶은 위반을 내고, 규칙 파일의 분석 범위를 두 도구에 함께 적용한다 | Accepted (일부 [0011](0011-output-revisions-from-dogfooding.md)로 대체) |
 | [0011](0011-output-revisions-from-dogfooding.md) | 도그푸딩 결과로 출력을 고친다: 예산 상한을 낮추고, 들어오는 의존 보기를 더하고, 위반 출력의 진단 요약을 줄인다 | Accepted |
 | [0012](0012-default-source-roots.md) | 기본 분석 범위를 모든 깊이의 `src/main/java`로 넓히고, 테스트 디렉터리와 `buildSrc`를 기본으로 뺀다 | Accepted |
+| [0013](0013-change-impact-tool.md) | `analyze_change_impact`는 변경된 파일 목록을 받아, 그 파일의 타입에 의존하는 타입과 테스트를 들어오는 간선으로 찾는다 | Accepted |
 
 ## 작성 예정
 
