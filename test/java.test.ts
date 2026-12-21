@@ -359,6 +359,114 @@ describe("member types inherited from a source supertype (JLS 8.5)", () => {
     assert.deepEqual(lines("p.Item"), [8]);
   });
 
+  // Only direct member types are inherited (JLS 8.5). Each case below resolved correctly before
+  // inherited member types were followed, and must still: a wrong owner would hide the edge.
+  const status = { path: "p/Status.java", content: "package p;\npublic enum Status { A }" };
+  const statusTargets = (g: DependencyGraph, from: string) => g.edges.filter((e) => e.from === from && e.to.endsWith("Status")).map((e) => e.to);
+
+  test("a local class in a supertype's method is not inherited", async () => {
+    const base = { path: "q/Base.java", content: "package q;\npublic abstract class Base { void run() { class Status {} } }" };
+    const child = { path: "p/Child.java", content: "package p;\nimport q.Base;\nclass Child extends Base { Status s; }" };
+    assert.deepEqual(statusTargets(await analyzeJavaSources([status, base, child]), "p.Child"), ["p.Status"]);
+  });
+
+  test("a member of a supertype's member is not inherited", async () => {
+    const base = { path: "q/Base.java", content: "package q;\npublic abstract class Base { public static class Config { enum Status {} } }" };
+    const child = { path: "p/Child.java", content: "package p;\nimport q.Base;\nimport x.Status;\nclass Child extends Base { Status s; }" };
+    // the use on line 4 goes with the import to x.Status, not into q.Base
+    assert.deepEqual(edgesFrom(await analyzeJavaSources([status, base, child]), "p.Child"), ["q.Base [import,inherits]", "x.Status [import,uses]"]);
+  });
+
+  test("a nested supertype passes on its own members, not its siblings'", async () => {
+    const holder = { path: "q/Holder.java", content: "package q;\npublic class Holder {\n  public interface Port { class Item {} }\n  public enum Status {}\n}" };
+    const impl = {
+      path: "p/Impl.java",
+      content: [
+        "package p;",
+        "import q.Holder;",
+        "abstract class Impl implements Holder.Port {",
+        "  Status s;",
+        "  Item item;",
+        "  Object o = new Holder.Port() { Status t; };",
+        "}",
+      ].join("\n"),
+    };
+    const g = await analyzeJavaSources([status, sameNamed, holder, impl]);
+    assert.deepEqual(statusTargets(g, "p.Impl"), ["p.Status"]);
+    assert.deepEqual(g.edges.find((e) => e.from === "p.Impl" && e.to === "p.Status")?.locations.map((l) => l.line), [4, 6]);
+    // Item is Port's own member: it resolves into q.Holder, not to the same-package p.Item
+    assert.deepEqual(edgesFrom(g, "p.Impl"), ["java.lang.Object [uses]", "p.Status [uses]", "q.Holder [import,inherits,uses]"]);
+  });
+
+  test("a nested supertype imported by name, or through its outer type, passes on its members", async () => {
+    const holder = { path: "q/Holder.java", content: "package q;\npublic class Holder {\n  public interface Port { class Item {} }\n  public enum Status {}\n}" };
+    const files = [
+      status,
+      sameNamed,
+      holder,
+      { path: "p/ByName.java", content: "package p;\nimport q.Holder.Port;\nabstract class ByName implements Port { Item item; Status s; }" },
+      { path: "p/ByOuter.java", content: "package p;\nimport q.Holder.*;\nabstract class ByOuter implements Port { Item item; }" },
+      { path: "p/Qualified.java", content: "package p;\nabstract class Qualified implements q.Holder.Port { Item item; }" },
+    ];
+    const g = await analyzeJavaSources(files);
+    assert.deepEqual(edgesFrom(g, "p.ByName"), ["p.Status [uses]", "q.Holder [import,inherits,uses]"]);
+    assert.deepEqual(edgesFrom(g, "p.ByOuter"), ["q.Holder [inherits,uses]"]);
+    assert.deepEqual(edgesFrom(g, "p.Qualified"), ["q.Holder [inherits,uses]"]);
+  });
+
+  test("a supertype that is a member type of the same file passes on only its own members", async () => {
+    const content = [
+      "package p;",
+      "class Foo {",
+      "  interface Listener { class Event {} }",
+      "  static class Impl implements Listener { Status s; Event e; }",
+      "  static class Inner { enum Status {} }",
+      "}",
+    ].join("\n");
+    const g = await analyzeJavaSources([status, { path: "p/Foo.java", content }]);
+    assert.deepEqual(edgesFrom(g, "p.Foo"), ["p.Status [uses]"]);
+    assert.deepEqual(diagnostics(g), []);
+  });
+
+  test("a same-file supertype named by a path passes on the members at the end of the path", async () => {
+    const content = [
+      "package p;",
+      "class Foo {",
+      "  interface A { interface B { class M {} } }",
+      "  abstract static class Impl implements A.B { M m; }",
+      "}",
+    ].join("\n");
+    const g = await analyzeJavaSources([{ path: "p/M.java", content: "package p;\nclass M {}" }, { path: "p/Foo.java", content }]);
+    assert.deepEqual(edgesFrom(g, "p.Foo"), []);
+  });
+
+  test("a cycle through supertype clauses (broken code) ends", async () => {
+    // Resolving B's supertype Item needs what A inherits from X, and X's supertype is A.B itself.
+    const files = [
+      { path: "p/A.java", content: "package p;\nclass A implements X {\n  static class B extends Item { Ghost g; }\n}" },
+      { path: "p/X.java", content: "package p;\ninterface X extends A.B {}" },
+    ];
+    const g = await analyzeJavaSources(files);
+    assert.deepEqual(diagnostics(g), ["unresolved p/A.java:3 Ghost", "unresolved p/A.java:3 Item"]);
+  });
+
+  test("a supertype named by an inherited member type is followed too", async () => {
+    const files = [
+      { path: "q/Port.java", content: "package q;\npublic interface Port { class Item { public class Part {} } }" },
+      { path: "p/Item.java", content: "package p;\npublic class Item { public class Part {} }" },
+      { path: "p/Outer.java", content: "package p;\nimport q.Port;\nclass Outer implements Port {\n  static class Sub extends Item { Part part; }\n}" },
+    ];
+    const g = await analyzeJavaSources(files);
+    // Item (line 4) is Port's member, and Part is a member of that Item
+    assert.deepEqual(edgesFrom(g, "p.Outer"), ["q.Port [import,inherits,uses]"]);
+  });
+
+  test("a record's header sees the member types it inherits (JLS 6.3)", async () => {
+    const files = [port, { path: "p/Kind.java", content: "package p;\npublic enum Kind {}" }, { path: "p/Ev.java", content: "package p;\nimport q.Port;\nrecord Ev(Kind kind) implements Port {\n  public java.util.List<Item> all() { return null; }\n}" }];
+    const g = await analyzeJavaSources(files);
+    assert.deepEqual(edgesFrom(g, "p.Ev"), ["java.util.List [uses]", "q.Port [import,inherits,uses]"]);
+  });
+
   test("a supertype cycle in broken code ends, and an external supertype changes nothing", async () => {
     const files = [
       { path: "p/A.java", content: "package p;\nclass A extends B { Ghost g; }" },
