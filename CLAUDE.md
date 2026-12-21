@@ -25,7 +25,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 ## 구조와 명령
 
 - `src/core/`: 언어 중립 그래프 모델(ADR-0006), Tarjan SCC, 순환·패키지 뷰. Java를 모른다.
-- `src/core/output/`: LLM용 출력 계층(ADR-0007). `render.ts`가 묶음 문서를 예산 안에 배치하고(개요·생략 안내·진단 요약·커서), 뷰가 분석 결과를 묶음 문서로 바꾼다: `graph-view.ts`(의존 그래프), `violation-view.ts`(규칙 위반, 규칙 파일 없음·오류, ADR-0010). 뷰가 함께 쓰는 조각과 커서·매개변수 처리는 `common.ts`. MCP 타입을 쓰지 않고 `{ ok, text }`를 낸다.
+- `src/core/output/`: LLM용 출력 계층(ADR-0007). `render.ts`가 묶음 문서를 예산 안에 배치하고(개요·생략 안내·진단 요약·커서), 뷰가 분석 결과를 묶음 문서로 바꾼다: `graph-view.ts`(의존 그래프. 나가는·들어오는 방향과 진단 목록, ADR-0011), `violation-view.ts`(규칙 위반, 규칙 파일 없음·오류, ADR-0010). 뷰가 함께 쓰는 조각과 커서·매개변수 처리는 `common.ts`. MCP 타입을 쓰지 않고 `{ ok, text }`를 낸다.
 - `src/core/rules/`: 규칙 엔진(ADR-0003, ADR-0009). `config.ts`가 `blueprint.yml`을 `yaml`로 읽어 줄·키 경로가 붙은 문제를 모두 모으고, `pattern.ts`가 패키지·이름·경로 패턴을, `engine.ts`가 그래프 위에서 4종 규칙·unassigned·ignore를 판정해 정렬된 데이터를 내고, `scope.ts`가 `sourceRoots`·`exclude`로 분석할 파일을 고른다. 레이어의 `annotations`는 노드의 `markers`(타입 선언 자체의 어노테이션)와 비교한다.
 - `src/lang/java/`: Java 어댑터. web-tree-sitter 파싱(`parser.ts`, 트리는 이 파일 밖으로 나가지 않음), 사실 추출(`extract.ts`), 이름 해석과 그래프 생성(`analyze.ts`).
 - `src/project.ts`: 디렉터리에서 `.java`만 모아 분석. `analyzeProject`는 루트의 `blueprint.yml`을 먼저 읽고, 올바르면 그 범위의 파일만 분석한다(두 도구가 쓰는 입구, ADR-0010). `src/index.ts`: 공개 API.

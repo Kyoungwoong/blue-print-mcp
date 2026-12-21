@@ -50,19 +50,33 @@ export function incompleteness(graph: DependencyGraph): string | undefined {
   return parts.length > 0 ? `Incomplete: ${parts.join(", ")}.` : undefined;
 }
 
-const DIAGNOSTIC_ORDER: readonly DiagnosticCode[] = ["syntax-error", "duplicate-type", "ambiguous", "unresolved", "external-candidate"];
+export const DIAGNOSTIC_ORDER: readonly DiagnosticCode[] = ["syntax-error", "duplicate-type", "ambiguous", "unresolved", "external-candidate"];
 const MAX_DIAGNOSTIC_EXAMPLES = 3;
 
-/** The diagnostics summary of the tail: counts by code, then a few examples. */
-export function diagnosticLines(graph: DependencyGraph): string[] {
-  if (graph.diagnostics.length === 0) return [];
+/** "Diagnostics: 1 syntax-error, 4 unresolved." Occurrences (`count`) summed per code, codes in fixed order. */
+function diagnosticCounts(graph: DependencyGraph): string | undefined {
+  if (graph.diagnostics.length === 0) return undefined;
   const counts = new Map<DiagnosticCode, number>();
   for (const d of graph.diagnostics) counts.set(d.code, (counts.get(d.code) ?? 0) + d.count);
+  return `Diagnostics: ${DIAGNOSTIC_ORDER.filter((c) => counts.has(c)).map((c) => `${counts.get(c)} ${c}`).join(", ")}.`;
+}
+
+/** The diagnostics summary of the graph's tail: counts by code, then a few examples. */
+export function diagnosticLines(graph: DependencyGraph): string[] {
+  const counts = diagnosticCounts(graph);
+  if (!counts) return [];
   const ordered = [...graph.diagnostics].sort((a, b) => DIAGNOSTIC_ORDER.indexOf(a.code) - DIAGNOSTIC_ORDER.indexOf(b.code));
-  return [
-    `Diagnostics: ${DIAGNOSTIC_ORDER.filter((c) => counts.has(c)).map((c) => `${counts.get(c)} ${c}`).join(", ")}.`,
-    ...ordered.slice(0, MAX_DIAGNOSTIC_EXAMPLES).map((d) => `- ${d.file}:${d.line} ${d.code}${d.name ? ` ${d.name}` : ""}`),
-  ];
+  return [counts, ...ordered.slice(0, MAX_DIAGNOSTIC_EXAMPLES).map((d) => `- ${d.file}:${d.line} ${d.code}${d.name ? ` ${d.name}` : ""}`)];
+}
+
+/**
+ * The violation view's tail (ADR-0011): one line of counts and where to list them. A check is
+ * called again after each fix, so examples there would repeat unchanged; the counts are enough to
+ * judge how far to trust the result.
+ */
+export function diagnosticCountLine(graph: DependencyGraph): string[] {
+  const counts = diagnosticCounts(graph);
+  return counts ? [`${counts} List them with get_dependency_graph section="diagnostics".`] : [];
 }
 
 export function invalidParameter(message: string, next: string): OutputResult {

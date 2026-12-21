@@ -37,6 +37,8 @@ const GRAPH_DESCRIPTION = [
   "character budget, and ends with a cursor when there is more.",
   "Narrow with namespaces (exact package names; \"\" is the default package) and section;",
   "pass cursor to continue where the last reply stopped.",
+  "direction=\"incoming\" lists instead who uses each package, most used first: with namespaces, who uses those packages.",
+  "section=\"diagnostics\" lists what the analysis could not resolve, file by file.",
   "When blueprint.yml exists, only its project scope (sourceRoots, exclude) is analyzed.",
 ].join(" ");
 
@@ -53,14 +55,21 @@ const VIOLATION_DESCRIPTION = [
 // Strict: an unknown key (a typo like `namespace`) is an error, not a silently wider result.
 const graphInput = z.strictObject({
   namespaces: z.array(z.string()).optional().describe('Only these packages, e.g. ["com.shop.order"]. Omit for all.'),
-  section: z.enum(["all", "cycles", "dependencies"]).optional().describe("cycles, dependencies, or all (default)."),
+  section: z
+    .enum(["all", "cycles", "dependencies", "diagnostics"])
+    .optional()
+    .describe("cycles, dependencies, all (default: both), or diagnostics (references the analysis could not resolve)."),
+  direction: z
+    .enum(["outgoing", "incoming"])
+    .optional()
+    .describe("outgoing (default): what each package depends on. incoming: who depends on each package."),
   budget: z
     .number()
     .int()
     .min(MIN_BUDGET)
     .max(MAX_BUDGET)
     .optional()
-    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}.`),
+    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}. When a reply is cut, narrow it rather than raising this.`),
   cursor: z.string().optional().describe("The cursor from the previous reply, to get the next page."),
 });
 
@@ -74,7 +83,7 @@ const violationInput = z.strictObject({
     .min(MIN_BUDGET)
     .max(MAX_BUDGET)
     .optional()
-    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}.`),
+    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}. When a reply is cut, narrow it rather than raising this.`),
   cursor: z.string().optional().describe("The cursor from the previous reply, to get the next page."),
 });
 
@@ -119,6 +128,7 @@ export function createServer(options: ServerOptions): McpServer {
       const query: NonNullable<GraphOutputOptions["query"]> = {};
       if (args.namespaces !== undefined) query.namespaces = args.namespaces;
       if (args.section !== undefined) query.section = args.section;
+      if (args.direction !== undefined) query.direction = args.direction;
       const request: GraphOutputOptions = { query };
       if (args.budget !== undefined) request.budget = args.budget;
       if (args.cursor !== undefined) request.cursor = args.cursor;

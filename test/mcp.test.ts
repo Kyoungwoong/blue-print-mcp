@@ -55,12 +55,13 @@ describe("MCP adapter", () => {
     const tool = tools[0]!;
     assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
     const schema = tool.inputSchema as { properties: Record<string, { type?: string; enum?: string[]; minimum?: number; maximum?: number }>; required?: string[] };
-    assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "namespaces", "section"]);
+    assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "direction", "namespaces", "section"]);
     assert.deepEqual(schema.required ?? [], []);
     assert.equal((schema as { additionalProperties?: unknown }).additionalProperties, false);
-    assert.deepEqual(schema.properties.section?.enum, ["all", "cycles", "dependencies"]);
+    assert.deepEqual(schema.properties.section?.enum, ["all", "cycles", "dependencies", "diagnostics"]);
+    assert.deepEqual(schema.properties.direction?.enum, ["outgoing", "incoming"]);
     assert.equal(schema.properties.budget?.minimum, 5000);
-    assert.equal(schema.properties.budget?.maximum, 40000);
+    assert.equal(schema.properties.budget?.maximum, 18000);
     assert.equal(schema.properties.namespaces?.type, "array");
     assert.match(tool.description ?? "", /cursor/);
   });
@@ -83,6 +84,13 @@ describe("MCP adapter", () => {
     const first = await client.callTool({ name: "get_dependency_graph", arguments: { namespaces: ["p1", "p2"], section: "dependencies", budget: 5000 } });
     const direct = renderDependencyGraph(graph, { query: { namespaces: ["p1", "p2"], section: "dependencies" }, budget: 5000 });
     assert.equal(textOf(first), direct.text);
+    const incoming = await client.callTool({ name: "get_dependency_graph", arguments: { namespaces: ["p2"], direction: "incoming" } });
+    const incomingDirect = renderDependencyGraph(graph, { query: { namespaces: ["p2"], direction: "incoming" } }).text;
+    assert.equal(textOf(incoming), incomingDirect);
+    assert.match(incomingDirect, /direction="incoming"/);
+    const listed = await client.callTool({ name: "get_dependency_graph", arguments: { section: "diagnostics" } });
+    assert.equal(textOf(listed), renderDependencyGraph(graph, { query: { section: "diagnostics" } }).text);
+    assert.match(textOf(listed), /Scope: section="diagnostics"/);
     const all = await client.callTool({ name: "get_dependency_graph", arguments: { budget: 5000 } });
     assert.equal(textOf(all), renderDependencyGraph(graph, { budget: 5000 }).text);
     assert.notEqual(textOf(all), renderDependencyGraph(graph).text, "the budget changes this page");
@@ -106,7 +114,7 @@ describe("MCP adapter", () => {
   test("arguments of the wrong shape are rejected before any analysis", async () => {
     let analyses = 0;
     const { client, close } = await connect({ analyze: async () => { analyses++; return { graph: bigGraph() }; } });
-    for (const args of [{ budget: 100 }, { budget: 5000.5 }, { section: "bogus" }, { namespaces: "p1" }]) {
+    for (const args of [{ budget: 100 }, { budget: 18001 }, { budget: 5000.5 }, { section: "bogus" }, { direction: "in" }, { namespaces: "p1" }]) {
       const result = await client.callTool({ name: "get_dependency_graph", arguments: args });
       assert.equal(result.isError, true, JSON.stringify(args));
     }
