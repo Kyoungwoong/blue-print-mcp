@@ -19,7 +19,7 @@
 | [0013](0013-change-impact-tool.md) | `analyze_change_impact`는 변경된 파일 목록을 받아, 그 파일의 타입에 의존하는 타입과 테스트를 들어오는 간선으로 찾는다 | Accepted |
 | [0014](0014-agent-hook-integration.md) | 에이전트 hook은 편집한 Java 파일을 기록해 두고 턴 끝에 한 번 분석해, 바뀐 타입의 위반과 돌려 볼 테스트를 돌려준다 | Accepted |
 | [0015](0015-phase4-scope.md) | Phase 4는 기준선 → 분석 캐시 → 스냅샷 비교 순서로 하고, 증분 분석은 파일별 파싱 결과의 재사용으로 한정한다 | Accepted |
-| [0016](0016-violation-baseline.md) | 기준선은 타입 단위 키(순환은 간선 단위)로 기존 위반을 `blueprint-baseline.json`에 동결하고, 사람이 CLI로 만들며, 도구와 hook은 새 위반만 보여 준다 | Proposed |
+| [0016](0016-violation-baseline.md) | 기준선은 규칙이 판정한 단위의 키(의존은 타입 쌍, 순환은 그 수준의 간선)로 기존 위반을 `blueprint-baseline.json`에 동결하고, 사람이 CLI로 만들며, 도구와 hook은 새 위반만 보여 준다 | Accepted |
 
 ## 작성 예정
 
