@@ -17,7 +17,7 @@
 | [0011](0011-output-revisions-from-dogfooding.md) | 도그푸딩 결과로 출력을 고친다: 예산 상한을 낮추고, 들어오는 의존 보기를 더하고, 위반 출력의 진단 요약을 줄인다 | Accepted |
 | [0012](0012-default-source-roots.md) | 기본 분석 범위를 모든 깊이의 `src/main/java`로 넓히고, 테스트 디렉터리와 `buildSrc`를 기본으로 뺀다 | Accepted |
 | [0013](0013-change-impact-tool.md) | `analyze_change_impact`는 변경된 파일 목록을 받아, 그 파일의 타입에 의존하는 타입과 테스트를 들어오는 간선으로 찾는다 | Accepted |
-| [0014](0014-agent-hook-integration.md) | 에이전트 hook은 편집한 Java 파일을 기록해 두고 턴 끝에 한 번 분석해, 바뀐 타입의 위반과 돌려 볼 테스트를 돌려준다 | Proposed |
+| [0014](0014-agent-hook-integration.md) | 에이전트 hook은 편집한 Java 파일을 기록해 두고 턴 끝에 한 번 분석해, 바뀐 타입의 위반과 돌려 볼 테스트를 돌려준다 | Accepted |
 
 ## 작성 예정
 
