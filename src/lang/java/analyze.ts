@@ -25,7 +25,7 @@ import {
   type EdgeKind,
   type ReferenceStats,
 } from "../../core/graph.ts";
-import type { JavaFileFacts, JavaImport, JavaSupertype, JavaTopLevelType } from "./extract.ts";
+import type { JavaFileFacts, JavaImport, JavaMemberType, JavaSupertype, JavaTopLevelType } from "./extract.ts";
 import { JAVA_LANG_TYPES } from "./java-lang.ts";
 import { createJavaParser } from "./parser.ts";
 
@@ -132,12 +132,15 @@ interface DeclarationSite {
 /**
  * Member types inherited from source supertypes (JLS 8.5). A declaration is keyed
  * "<top-level id>#<path>": "com.x.Holder#" is the top-level type, "com.x.Holder#Port" its member
- * type Port. Only the direct member types of a supertype are inherited; following a supertype
- * needs its exact declaration, so a name that cannot be pinned to one is not followed.
+ * type Port. Only the direct member types of a supertype are inherited, and only those that are
+ * not private and are accessible (a package-private one only while every class down the chain is
+ * in its package); a member that is not inherited still hides same-named ones further up.
+ * Following a supertype needs its exact declaration, so a name that cannot be pinned to one is
+ * not followed.
  */
 class Inheritance {
-  /** Declaration key -> its direct member types. */
-  readonly #members = new Map<string, ReadonlySet<string>>();
+  /** Declaration key -> its direct member types, by name. */
+  readonly #members = new Map<string, ReadonlyMap<string, JavaMemberType["access"]>>();
   /** Declaration key -> where it is and which entry of its top-level type's declarations it is. */
   readonly #declarations = new Map<string, { site: DeclarationSite; index: number }>();
   /** Declaration key -> keys of its supertypes; an empty list while being worked out (cycles). */
@@ -153,7 +156,7 @@ class Inheritance {
     site.type.declarations.forEach((decl, i) => {
       if (decl.path === undefined) return;
       const key = `${site.topId}#${decl.path}`;
-      this.#members.set(key, new Set(decl.members));
+      this.#members.set(key, new Map(decl.members.map((m) => [m.name, m.access])));
       this.#declarations.set(key, { site, index: i });
     });
   }
@@ -172,22 +175,32 @@ class Inheritance {
       let start: string[] | undefined;
       if (decl.path !== undefined) start = this.#supertypesOf(`${site.topId}#${decl.path}`);
       else if (!(start = local.get(i))) local.set(i, (start = this.#resolveSupertypes(decl.supertypes, site, local)));
-      const owner = this.#declaring(first, start);
+      const owner = this.#declaring(first, start, site.scope.pkg);
       if (owner) return Inheritance.#member(owner, first);
     }
     return undefined;
   }
 
-  /** Breadth-first up the supertypes from `start`: the declaration that has a member type `name`. */
-  #declaring(name: string, start: readonly string[]): string | undefined {
+  /**
+   * Breadth-first up the supertypes from `start`: the declaration whose member type `name` the
+   * class in package `pkg` inherits. Along each path, `shared` is the package every class below
+   * the current supertype is in (null once they differ): a package-private member needs it.
+   */
+  #declaring(name: string, start: readonly string[], pkg: string): string | undefined {
     const seen = new Set<string>();
-    const queue = [...start];
+    const queue = start.map((key) => ({ key, shared: pkg as string | null }));
     while (queue.length > 0) {
-      const key = queue.shift()!;
+      const { key, shared } = queue.shift()!;
       if (seen.has(key)) continue; // a cycle (broken code) ends here
       seen.add(key);
-      if (this.#members.get(key)?.has(name)) return key;
-      queue.push(...this.#supertypesOf(key));
+      const keyPkg = this.#declarations.get(key)?.site.scope.pkg;
+      const access = this.#members.get(key)?.get(name);
+      if (access !== undefined) {
+        if (access === "public" || (access === "package" && shared === keyPkg)) return key;
+        continue; // not inherited, and it hides any same-named member further up
+      }
+      const next = shared === keyPkg ? shared : null;
+      queue.push(...this.#supertypesOf(key).map((k) => ({ key: k, shared: next })));
     }
     return undefined;
   }

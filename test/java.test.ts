@@ -467,6 +467,57 @@ describe("member types inherited from a source supertype (JLS 8.5)", () => {
     assert.deepEqual(edgesFrom(g, "p.Ev"), ["java.util.List [uses]", "q.Port [import,inherits,uses]"]);
   });
 
+  // JLS 8.5: only member types that are not private and are accessible are inherited, and a
+  // declaration hides a same-named member further up even when it is not inherited itself.
+  const childOf = (base: string, extra = "") => [
+    status,
+    { path: "q/Base.java", content: `package q;\npublic abstract class Base { ${base} }` },
+    { path: "p/Child.java", content: `package p;\nimport q.Base;\n${extra}class Child extends Base { Status s; }` },
+  ];
+
+  test("a private member type is not inherited", async () => {
+    assert.deepEqual(statusTargets(await analyzeJavaSources(childOf("private static class Status {}")), "p.Child"), ["p.Status"]);
+    const imported = await analyzeJavaSources(childOf("private enum Status {}", "import x.Status;\n"));
+    assert.deepEqual(edgesFrom(imported, "p.Child"), ["q.Base [import,inherits]", "x.Status [import,uses]"]);
+  });
+
+  test("a package-private member type is inherited only inside its package", async () => {
+    assert.deepEqual(statusTargets(await analyzeJavaSources(childOf("static class Status {}")), "p.Child"), ["p.Status"]);
+    const samePackage = [
+      { path: "q/Status.java", content: "package q;\npublic enum Status {}" },
+      { path: "q/Base.java", content: "package q;\nabstract class Base { static class Status {} private static class Hidden {} }" },
+      { path: "q/Hidden.java", content: "package q;\nclass Hidden {}" },
+      { path: "q/Child.java", content: "package q;\nclass Child extends Base { Status s; Hidden h; }" },
+    ];
+    // Status is Base's own (inherited, shadows q.Status); Hidden is private, so it is q.Hidden
+    assert.deepEqual(edgesFrom(await analyzeJavaSources(samePackage), "q.Child"), ["q.Base [inherits,uses]", "q.Hidden [uses]"]);
+  });
+
+  test("a protected member type is inherited across packages", async () => {
+    assert.deepEqual(edgesFrom(await analyzeJavaSources(childOf("protected static class Status {}")), "p.Child"), ["q.Base [import,inherits,uses]"]);
+  });
+
+  test("a member type that is not inherited still hides a same-named one further up", async () => {
+    const files = [
+      status,
+      { path: "q/A.java", content: "package q;\npublic class A { public static class Status {} }" },
+      { path: "q/B.java", content: "package q;\npublic class B extends A { private static class Status {} }" },
+      { path: "p/C.java", content: "package p;\nimport q.B;\nclass C extends B { Status s; }" },
+    ];
+    assert.deepEqual(statusTargets(await analyzeJavaSources(files), "p.C"), ["p.Status"]);
+  });
+
+  test("a package-private member type passes down a chain only while the chain stays in its package", async () => {
+    const files = [
+      { path: "q/Status.java", content: "package q;\nclass Status {}" },
+      { path: "q/A.java", content: "package q;\npublic class A { static class Status {} }" },
+      { path: "r/B.java", content: "package r;\npublic class B extends q.A {}" },
+      { path: "q/C.java", content: "package q;\nclass C extends r.B { Status s; }" },
+    ];
+    // B (package r) does not inherit A.Status, so C does not get it through B: Status is q.Status
+    assert.deepEqual(edgesFrom(await analyzeJavaSources(files), "q.C"), ["q.Status [uses]", "r.B [inherits]"]);
+  });
+
   test("a supertype cycle in broken code ends, and an external supertype changes nothing", async () => {
     const files = [
       { path: "p/A.java", content: "package p;\nclass A extends B { Ghost g; }" },

@@ -87,6 +87,16 @@ export interface JavaTypeReference {
   within?: number[];
 }
 
+/**
+ * A member type and who may inherit it (JLS 8.5, 6.6): "public" for public and protected ones
+ * (and every member of an interface or annotation type), "package" for those without an access
+ * modifier, "private" for private ones, which no subtype inherits.
+ */
+export interface JavaMemberType {
+  name: string;
+  access: "public" | "package" | "private";
+}
+
 /** A type named in an extends or implements clause (or instantiated by an anonymous class). */
 export interface JavaSupertype {
   /** As written: "Port", "Holder.Port", "com.x.Port". */
@@ -111,8 +121,8 @@ export interface JavaTypeDeclaration {
    * which no other declaration can name.
    */
   path?: string;
-  /** Simple names of its direct member types: the only ones a subtype inherits (JLS 8.5). */
-  members: string[];
+  /** Its direct member types: the only ones a subtype can inherit (JLS 8.5). */
+  members: JavaMemberType[];
   /** Its extends and implements clauses (for an anonymous class, the instantiated type). */
   supertypes: JavaSupertype[];
 }
@@ -292,6 +302,13 @@ function memberDeclarations(body: Node | null | undefined): Node[] {
   );
 }
 
+function accessOf(member: Node, body: Node): JavaMemberType["access"] {
+  if (body.type === "interface_body" || body.type === "annotation_type_body") return "public"; // implicitly (JLS 9.5)
+  const modifiers = member.namedChildren.find((c) => c.type === "modifiers")?.children.map((c) => c.type) ?? [];
+  if (modifiers.includes("private")) return "private";
+  return modifiers.includes("public") || modifiers.includes("protected") ? "public" : "package";
+}
+
 /**
  * The path of a member type (or "" for the top-level type); undefined for a local class, a type
  * nested in one, or anything else no other declaration can name.
@@ -405,7 +422,11 @@ export function extractFacts(root: Node): JavaFileFacts {
         }
         supertypes.push(supertype);
       }
-      const members = memberDeclarations(bodyOf(d)).flatMap((m) => m.childForFieldName("name")?.text ?? []);
+      const body = bodyOf(d);
+      const members = memberDeclarations(body).flatMap((m): JavaMemberType[] => {
+        const memberName = m.childForFieldName("name")?.text;
+        return memberName && body ? [{ name: memberName, access: accessOf(m, body) }] : [];
+      });
       const declaration: JavaTypeDeclaration = { members, supertypes };
       const path = d.type === ANONYMOUS_CLASS ? undefined : pathOf(d, decl, paths);
       if (path !== undefined) declaration.path = path;
