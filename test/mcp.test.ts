@@ -13,6 +13,8 @@ import { transportErrorLine } from "../src/mcp/log.ts";
 import { createServer, type ServerOptions } from "../src/mcp/server.ts";
 import { renderMissingBlueprint, renderViolations } from "../src/core/output/violation-view.ts";
 import { analyzeImpactProject, analyzeJavaProject, analyzeProject } from "../src/project.ts";
+import { parseBaseline, serializeBaseline } from "../src/core/rules/baseline.ts";
+import { checkRules } from "../src/core/rules/engine.ts";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const fixture = (name: string) => join(repo, "fixtures", name);
@@ -163,8 +165,9 @@ describe("detect_architecture_violation (ADR-0010)", () => {
     assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
     const schema = tool.inputSchema as { properties: Record<string, { enum?: string[]; description?: string }>; additionalProperties?: unknown };
     assert.match(schema.properties.budget?.description ?? "", /narrow with rules, severity or namespaces/);
-    assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "namespaces", "rules", "severity"]);
+    assert.deepEqual(Object.keys(schema.properties).sort(), ["baseline", "budget", "cursor", "namespaces", "rules", "severity"]);
     assert.deepEqual(schema.properties.severity?.enum, ["error", "warning"]);
+    assert.deepEqual(schema.properties.baseline?.enum, ["new", "all"]);
     assert.equal(schema.additionalProperties, false);
     const typo = await client.callTool({ name: "detect_architecture_violation", arguments: { rule: ["layer-direction"] } });
     await close();
@@ -190,6 +193,22 @@ describe("detect_architecture_violation (ADR-0010)", () => {
     });
     assert.equal(textOf(narrowed), direct.text);
     assert.match(textOf(narrowed), /Scope: rules=\["module-boundary"\] severity="error" namespaces=\["com\.shop\.order\.\."\]\./);
+  });
+
+  test("passes the project's baseline and the baseline parameter through (ADR-0016)", async () => {
+    const project = await analyzeProject(fixture("hook"));
+    assert.ok(project.blueprint?.ok);
+    const check = checkRules(project.graph, project.blueprint.blueprint);
+    assert.ok(check.ok);
+    const baseline = parseBaseline(serializeBaseline(check.report.violations));
+    const { client, close } = await connect({ analyze: async () => ({ ...project, baseline }) });
+    const fresh = await client.callTool({ name: "detect_architecture_violation", arguments: {} });
+    const all = await client.callTool({ name: "detect_architecture_violation", arguments: { baseline: "all" } });
+    await close();
+    assert.equal(textOf(fresh), renderViolations(project.graph, project.blueprint.blueprint, { baseline }).text);
+    assert.match(textOf(fresh), /^Architecture check: 0 new violations /);
+    assert.equal(textOf(all), renderViolations(project.graph, project.blueprint.blueprint, { query: { baseline: "all" }, baseline }).text);
+    assert.match(textOf(all), /\(frozen\)/);
   });
 
   test("without blueprint.yml: an error that says how to write one", async () => {
@@ -316,13 +335,13 @@ describe("analyze_change_impact (ADR-0013)", () => {
   });
 });
 
-describe("dependency direction (ADR-0008, ADR-0014)", () => {
-  // Everything under src/ except the adapters (src/mcp/, src/hook/) is the engine and its public API.
+describe("dependency direction (ADR-0008, ADR-0014, ADR-0016)", () => {
+  // Everything under src/ except the adapters (src/mcp/, src/hook/, src/cli/) is the engine and its public API.
   const sourceFiles = () =>
     readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
       .map((file) => file.replaceAll("\\", "/"))
       .filter((file) => file.endsWith(".ts"));
-  const engineFiles = () => sourceFiles().filter((file) => !file.startsWith("mcp/") && !file.startsWith("hook/"));
+  const engineFiles = () => sourceFiles().filter((file) => !file.startsWith("mcp/") && !file.startsWith("hook/") && !file.startsWith("cli/"));
   const read = (file: string) => readFileSync(join(repo, "src", file), "utf8");
   // Static and side-effect imports, re-exports, dynamic import() and require(), with or without spaces,
   // in any quotes; a relative path reaches an adapter through any segments ending in its directory.
@@ -330,6 +349,7 @@ describe("dependency direction (ADR-0008, ADR-0014)", () => {
   const importsAdapter = (source: string) =>
     /\b(?:from|import|require)\s*\(?\s*["'`](?:@modelcontextprotocol\/|zod(?:\/|["'`]))/.test(source) || reaches("mcp").test(source);
   const importsHook = (source: string) => reaches("hook").test(source);
+  const importsCli = (source: string) => reaches("cli").test(source);
 
   test("nothing outside src/mcp/ imports the MCP SDK, zod or the adapter", () => {
     const files = engineFiles();
@@ -338,6 +358,16 @@ describe("dependency direction (ADR-0008, ADR-0014)", () => {
     const hook = sourceFiles().filter((file) => file.startsWith("hook/"));
     assert.ok(hook.includes("hook/main.ts") && hook.includes("hook/claude.ts"));
     assert.deepEqual(hook.filter((file) => importsAdapter(read(file))), []);
+    const cli = sourceFiles().filter((file) => file.startsWith("cli/"));
+    assert.ok(cli.includes("cli/main.ts") && cli.includes("cli/baseline.ts"));
+    assert.deepEqual(cli.filter((file) => importsAdapter(read(file)) || importsHook(read(file))), []);
+  });
+
+  test("nothing outside src/cli/ imports the command line adapter", () => {
+    const files = sourceFiles().filter((file) => !file.startsWith("cli/"));
+    assert.deepEqual(files.filter((file) => importsCli(read(file))), []);
+    assert.equal(importsCli('import { writeBaseline } from "../cli/baseline.ts";'), true);
+    assert.equal(importsCli('import { x } from "./client/x.ts";'), false);
   });
 
   test("nothing outside src/hook/ imports the hook adapter", () => {

@@ -1,9 +1,11 @@
 // File-system entry point: collect a project's .java files and analyze them.
-// Reads only .java files under the given root and the root's blueprint.yml (ADR-0005, ADR-0010).
+// Reads only .java files under the given root, the root's blueprint.yml and its
+// blueprint-baseline.json (ADR-0005, ADR-0010, ADR-0016).
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DependencyGraph } from "./core/graph.ts";
 import type { ChangedFile } from "./core/impact.ts";
+import { BASELINE_FILE, type BaselineResult, parseBaseline } from "./core/rules/baseline.ts";
 import { type BlueprintResult, parseBlueprint } from "./core/rules/config.ts";
 import { isTestSource, scopeFiles } from "./core/rules/scope.ts";
 import { analyzeJavaSources, type SourceFile } from "./lang/java/analyze.ts";
@@ -82,6 +84,24 @@ export interface ProjectAnalysis {
    * its project scope; when it is not (or its scope holds no file), the graph covers the whole root.
    */
   blueprint?: BlueprintResult;
+  /**
+   * The root's blueprint-baseline.json (ADR-0016), absent when there is none. A file that cannot be
+   * used carries its first problem; the rule tools then show every violation and say why.
+   */
+  baseline?: BaselineResult;
+}
+
+/** The root's blueprint-baseline.json: absent, its entries, or why it cannot be used. Never throws. */
+export function readBaseline(root: string): BaselineResult | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(root, BASELINE_FILE), "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return undefined;
+    return { ok: false, problem: `it could not be read (${code ?? (error as Error).message})` };
+  }
+  return parseBaseline(text.replace(/^\uFEFF/, ""));
 }
 
 /** blueprint.yml (when there is one) and the .java files both tools analyze: its scope when it is valid, else all. */
@@ -95,6 +115,7 @@ function loadScope(root: string, options: CollectOptions) {
   }
   const paths = listJavaFiles(root, options);
   if (text === undefined) return { paths, selected: paths };
+  const baseline = readBaseline(root);
   let blueprint = parseBlueprint(text);
   let selected = paths;
   if (blueprint.ok) {
@@ -102,15 +123,19 @@ function loadScope(root: string, options: CollectOptions) {
     if ("problems" in scope) blueprint = { ok: false, problems: scope.problems };
     else selected = scope.files;
   }
-  return { paths, selected, blueprint };
+  return { paths, selected, blueprint, baseline };
 }
 
-const withBlueprint = (graph: DependencyGraph, blueprint: BlueprintResult | undefined): ProjectAnalysis => (blueprint ? { graph, blueprint } : { graph });
+const withBlueprint = (graph: DependencyGraph, blueprint: BlueprintResult | undefined, baseline: BaselineResult | undefined): ProjectAnalysis => ({
+  graph,
+  ...(blueprint ? { blueprint } : {}),
+  ...(baseline ? { baseline } : {}),
+});
 
 /** The project as both tools see it (ADR-0010): blueprint.yml first, then the files in its scope. */
 export async function analyzeProject(root: string, options: CollectOptions = {}): Promise<ProjectAnalysis> {
-  const { selected, blueprint } = loadScope(root, options);
-  return withBlueprint(await analyzeJavaSources(readSources(root, selected)), blueprint);
+  const { selected, blueprint, baseline } = loadScope(root, options);
+  return withBlueprint(await analyzeJavaSources(readSources(root, selected)), blueprint, baseline);
 }
 
 export interface ImpactAnalysis extends ProjectAnalysis {
@@ -155,7 +180,7 @@ export function pathsInsideRoot(root: string, files: readonly string[]): string[
 export async function analyzeImpactProject(root: string, files: readonly string[], options: CollectOptions = {}): Promise<ImpactAnalysis | { outside: string[] }> {
   const given = splitPaths(root, files);
   if (given.outside.length > 0) return { outside: given.outside };
-  const { paths, selected, blueprint } = loadScope(root, options);
+  const { paths, selected, blueprint, baseline } = loadScope(root, options);
   const analyzed = [...new Set([...selected, ...paths.filter(isTestSource)])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const sources = readSources(root, analyzed).map((f) => (isTestSource(f.path) ? { ...f, test: true } : f));
   const graph = await analyzeJavaSources(sources);
@@ -172,5 +197,5 @@ export async function analyzeImpactProject(root: string, files: readonly string[
     }
     return { path, status: exists ? "outside-scope" : "missing" };
   });
-  return { ...withBlueprint(graph, blueprint), changed };
+  return { ...withBlueprint(graph, blueprint, baseline), changed };
 }

@@ -60,6 +60,8 @@ const VIOLATION_DESCRIPTION = [
   "The reply starts with a one-line summary, stays within a character budget, and ends with a cursor",
   "when there is more. Narrow with rules (rule ids), severity, and namespaces (package patterns like",
   "\"com.shop.order..\": violations whose code to fix is there); pass cursor to continue.",
+  "When blueprint-baseline.json exists, violations frozen in it are left out (the summary counts them;",
+  "baseline=\"all\" lists them, marked) and baseline entries that match nothing are reported.",
   "Without blueprint.yml, or with mistakes in it, the reply says how to write or fix it.",
 ].join(" ");
 
@@ -98,6 +100,10 @@ const violationInput = z.strictObject({
   rules: z.array(z.string()).optional().describe('Only these rule ids, e.g. ["layer-direction"]; "unassigned-class" too. Omit for all.'),
   severity: z.enum(["error", "warning"]).optional().describe("Only errors or only warnings. Omit for both."),
   namespaces: z.array(z.string()).optional().describe('Package patterns, e.g. ["com.shop.order.."]: violations whose code to fix is there. Omit for all.'),
+  baseline: z
+    .enum(["new", "all"])
+    .optional()
+    .describe("With blueprint-baseline.json: new (default) shows only violations not frozen in it; all lists the frozen ones too, marked."),
   budget: z
     .number()
     .int()
@@ -202,9 +208,11 @@ export function createServer(options: ServerOptions): McpServer {
       if (args.rules !== undefined) query.rules = args.rules;
       if (args.severity !== undefined) query.severity = args.severity;
       if (args.namespaces !== undefined) query.namespaces = args.namespaces;
+      if (args.baseline !== undefined) query.baseline = args.baseline;
       const request: ViolationOutputOptions = { query };
       if (args.budget !== undefined) request.budget = args.budget;
       if (args.cursor !== undefined) request.cursor = args.cursor;
+      if (project.baseline) request.baseline = project.baseline;
       return toResult(renderViolations(project.graph, project.blueprint.blueprint, request));
     },
   );

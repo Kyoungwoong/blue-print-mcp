@@ -66,6 +66,22 @@ npm install && npm run build
 
 `analyze_change_impact`는 바뀐 파일 경로 목록(`git diff --name-only`의 출력 등)을 받아, 그 파일의 타입에 직접 의존하는 타입(위치 포함), 돌려 볼 테스트 타입, 더 멀리 닿는 타입(거리와 경유 타입)을 씁니다. 이 도구만 위 범위에 테스트 소스(경로에서 처음 나오는 `src/test/` 바로 뒤가 `java/`인 파일, `buildSrc` 제외)를 더해 분석하며, 테스트가 아닌 코드는 테스트 타입을 보지 않는 것으로 해석합니다. 영향은 타입 단위라서 타입의 어느 부분이 바뀌었든 의존하는 타입을 모두 씁니다([ADR-0013](docs/adr/0013-change-impact-tool.md)).
 
+### 기준선: 기존 위반 동결
+
+규칙을 처음 도입한 프로젝트에는 이미 위반이 있습니다. 지금 위반을 기준선으로 동결하면, `detect_architecture_violation`과 hook은 그 뒤에 생긴 **새 위반만** 보여 줍니다([ADR-0016](docs/adr/0016-violation-baseline.md)).
+
+```sh
+node /path/to/blue-print-mcp/dist/cli/main.js baseline --root /path/to/java-project
+```
+
+- 루트에 `blueprint-baseline.json`을 씁니다. `blueprint.yml`과 함께 커밋합니다. 항목은 정렬해 한 줄에 하나씩 쓰므로 diff와 병합 충돌이 항목 단위로 보입니다.
+- `--root`를 빼면 현재 디렉터리입니다. 다시 실행하면 파일을 새로 쓰고, 추가·제거한 항목 수를 출력합니다.
+- `blueprint.yml`이 없거나 문제가 있으면 아무것도 쓰지 않고 0이 아닌 코드로 끝납니다.
+- 키는 규칙이 판정한 단위입니다. 의존 위반은 타입 쌍, 레이어·모듈에 속하지 않은 클래스는 그 타입, 순환은 그 수준의 간선 하나하나입니다. 그래서 동결된 순환에 간선이 하나 더 생기면 새 위반이 되고, 새 간선에 `(new)`가 붙습니다. 패키지·모듈 순환은 패키지·모듈 쌍 단위라서, 이미 동결된 패키지 간선을 따라 타입 의존이 더 생겨도 새 위반이 아닙니다.
+- `detect_architecture_violation`은 요약에 동결된 수를 적고, `baseline: "all"`이면 동결된 위반도 `(frozen)`을 붙여 보여 줍니다. 고쳐져서 맞는 위반이 없는 항목은 "stale baseline entries"로 알립니다. baseline 명령을 다시 실행하면 그 항목이 빠지지만, 그때 있는 새 위반도 함께 동결됩니다.
+- 파일을 읽지 못하면(JSON 오류, 모르는 `version`, 항목 형식 오류) 기준선 없이 모든 위반을 보여 주고, 그 이유를 한 줄로 알립니다.
+- MCP 도구와 hook은 이 파일을 쓰지 않습니다. 동결은 사람이 정합니다.
+
 ### 에이전트 hook (Claude Code)
 
 에이전트가 도구를 부르지 않아도, Java 파일을 편집한 턴의 끝에 결과를 받게 하는 hook입니다([ADR-0014](docs/adr/0014-agent-hook-integration.md)). 편집할 때마다(PostToolUse)는 `.java` 경로만 기록하고, 턴이 끝날 때(Stop) 지난 보고 뒤에 편집한 파일 전부로 한 번 분석합니다. 알릴 것이 있으면 에이전트가 한 번 더 이어 일하며 다음을 4,000자 안에서 받습니다.
@@ -99,7 +115,7 @@ npm install && npm run build
 - 분석 루트는 Claude Code의 프로젝트 디렉터리(`CLAUDE_PROJECT_DIR`)입니다. MCP 서버를 하위 디렉터리에 등록했다면 `report` 뒤에 `"--root", "/path/to/java-project"`를 더해 같은 디렉터리를 줍니다. 루트 밖 파일은 버립니다.
 - 기록은 운영체제 임시 디렉터리의 `blue-print-hook/<세션>.txt`이고, 7일 지난 기록은 지웁니다.
 - Bash(sed, `git checkout`, 포매터 등)로 바뀐 파일은 기록되지 않습니다.
-- 기준선이 아직 없어서, 바뀐 타입에 원래 있던 위반도 함께 알립니다.
+- 기준선(`blueprint-baseline.json`)이 있으면 바뀐 타입의 새 위반만 알립니다. 없으면 바뀐 타입에 원래 있던 위반도 함께 알립니다.
 
 ---
 
@@ -135,7 +151,7 @@ npm install && npm run build
 - [x] **Phase 1**: MCP 없이 핵심 엔진 구현 (Java 파싱 → 의존성 그래프 → 순환 탐지)
 - [x] **Phase 2**: 최소 MCP 서버 (`get_dependency_graph`, `detect_architecture_violation`) + 도그푸딩
 - [x] **Phase 3**: `analyze_change_impact`, 에이전트 hook 연동 + 도그푸딩
-- [ ] **Phase 4** ([ADR-0015](docs/adr/0015-phase4-scope.md)): 기준선(기존 위반 동결) → 분석 캐시(파일별 파싱 결과 재사용) → 스냅샷과 `compare_architecture` → `analyze_architecture`
+- [ ] **Phase 4** ([ADR-0015](docs/adr/0015-phase4-scope.md)): 기준선(기존 위반 동결, [ADR-0016](docs/adr/0016-violation-baseline.md) 구현됨) → 분석 캐시(파일별 파싱 결과 재사용) → 스냅샷과 `compare_architecture` → `analyze_architecture`
 - [ ] **Phase 5**: `check_document_drift`
 
 ## 기술 스택
