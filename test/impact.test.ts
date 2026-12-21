@@ -94,6 +94,15 @@ describe("change impact (ADR-0013)", () => {
     assert.deepEqual(impacted(project(), analyzed(T("t", "Helper"))), ["t.ApiTest 1 test"]);
   });
 
+  test("two changed files that declare the same type map to it whatever their order", () => {
+    const graph = project([{ code: "duplicate-type", file: "other/src/main/java/a/Repo.java", line: 1, message: "", name: "a.Repo", count: 1 }]);
+    for (const files of [[M("a", "Repo"), "other/src/main/java/a/Repo.java"], ["other/src/main/java/a/Repo.java", M("a", "Repo")]]) {
+      const impact = computeChangeImpact(graph, analyzed(...files));
+      assert.deepEqual(impact.changedTypes, [{ id: "a.Repo", test: false }], files.join());
+      assert.deepEqual(impact.unmapped, [], files.join());
+    }
+  });
+
   test("changed files with no type in the graph, by reason; a duplicate declaration maps to the surviving type", () => {
     const graph = project([
       { code: "syntax-error", file: M("x", "Broken"), line: 3, message: "", count: 1 },

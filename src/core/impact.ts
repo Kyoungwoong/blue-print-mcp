@@ -75,14 +75,14 @@ export function computeChangeImpact(graph: DependencyGraph, changed: readonly Ch
       continue;
     }
     analyzed.add(file.path);
-    const before = changedIds.size;
-    for (const n of nodes.values()) if (n.file === file.path) changedIds.add(n.id);
-    for (const d of graph.diagnostics) {
-      if (d.file === file.path && d.code === "duplicate-type" && d.name !== undefined && nodes.has(d.name)) changedIds.add(d.name);
-    }
-    if (changedIds.size > before) continue;
-    const declaresType = [...nodes.values()].some((n) => n.file === file.path);
-    if (declaresType) continue; // its types were already changed by another file
+    // The file's types: those it declares, and those that won the id of a declaration of it.
+    // Another changed file may map to the same type, so whether this one maps is asked of it alone.
+    const types = [
+      ...[...nodes.values()].filter((n) => n.file === file.path).map((n) => n.id),
+      ...graph.diagnostics.filter((d) => d.file === file.path && d.code === "duplicate-type" && d.name !== undefined && nodes.has(d.name)).map((d) => d.name!),
+    ];
+    for (const id of types) changedIds.add(id);
+    if (types.length > 0) continue;
     note(graph.diagnostics.some((d) => d.file === file.path && d.code === "syntax-error") ? "syntax-error" : "no-type", file.path);
   }
 

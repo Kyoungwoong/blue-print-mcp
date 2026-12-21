@@ -109,7 +109,7 @@ export function changedFilesError(files: readonly unknown[]): OutputResult | und
 export function renderOutsideRoot(outside: readonly string[], root: string): OutputResult {
   return renderError({
     kind: "invalid-parameter",
-    message: `files has paths outside the project root ${root}: ${outside.map(quote).join(", ")}.`,
+    message: `files has paths that are not inside the project root ${root}: ${outside.map(quote).join(", ")}.`,
     next: "Call again with paths relative to the project root, or absolute paths inside it.",
   });
 }

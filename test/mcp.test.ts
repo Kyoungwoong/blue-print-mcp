@@ -299,7 +299,7 @@ describe("analyze_change_impact (ADR-0013)", () => {
     const result = await client.callTool({ name: "analyze_change_impact", arguments: { files: ["../rules/blueprint.yml"] } });
     await close();
     assert.equal(result.isError, true);
-    assert.ok(textOf(result).startsWith(`Error (invalid-parameter): files has paths outside the project root ${fixture("impact")}: "../rules/blueprint.yml".`), textOf(result));
+    assert.ok(textOf(result).startsWith(`Error (invalid-parameter): files has paths that are not inside the project root ${fixture("impact")}: "../rules/blueprint.yml".`), textOf(result));
   });
 
   test("a broken blueprint.yml is said in the first line, and the whole root is analyzed", async () => {
