@@ -137,8 +137,8 @@ function diagnosticGroups(graph: DependencyGraph, q: EffectiveQuery): { groups: 
           }),
       })),
     };
-    const narrow = narrowing(q, { ...q, section: "diagnostics" });
-    if (narrow) group.narrow = narrow;
+    // No narrowing hint: the listing is already section="diagnostics", and namespaces would hide
+    // the files of no package. A cut listing continues with the cursor.
     groups.push(group);
   }
   const n = occurrences(unowned);
