@@ -17,7 +17,7 @@ describe("scope of a blueprint (ADR-0010)", () => {
   test("files under a source root, minus the excluded ones", () => {
     const paths = ["a/src/main/java/x/A.java", "a/src/main/java/x/gen/G.java", "a/src/test/java/x/T.java", "b/src/main/java/y/B.java", "README.java"];
     assert.deepEqual(scopeFiles(paths, project(["*/src/main/java"], ["**/gen/**"])), { files: ["a/src/main/java/x/A.java", "b/src/main/java/y/B.java"] });
-    // "." is the project root itself; the default root is src/main/java.
+    // "." is the project root itself; the default roots are src/main/java at any depth.
     assert.deepEqual(scopeFiles(["x/A.java", "B.java"], project(["."])), { files: ["x/A.java", "B.java"] });
     assert.deepEqual(scopeFiles(["src/main/java/x/A.java", "src/test/java/x/T.java"], project([...DEFAULT_SOURCE_ROOTS])), { files: ["src/main/java/x/A.java"] });
   });
@@ -34,6 +34,20 @@ describe("scope of a blueprint (ADR-0010)", () => {
     });
     assert.deepEqual(scopeFiles(["src/main/java/gen/A.java"], project(["src/main/java"], ["**/gen/**"])), {
       problems: [{ path: "project.exclude", message: 'excludes every .java file under sourceRoots ["src/main/java"]. Narrow the exclude globs.' }],
+    });
+    // When the default exclude takes every file, say so: the user wrote neither key (ADR-0012).
+    const defaults = { sourceRoots: ["**/src/main/java"], exclude: ["**/src/test/**", "buildSrc/**"] };
+    assert.deepEqual(scopeFiles(["buildSrc/src/main/java/b/B.java"], { ...defaults, excludeIsDefault: true as const }), {
+      problems: [
+        {
+          path: "project.sourceRoots",
+          message:
+            'is not set, and the default exclude ["**/src/test/**","buildSrc/**"] removes every .java file under the default ["**/src/main/java"]. Set sourceRoots to the directories to analyze; the default exclude then no longer applies.',
+        },
+      ],
+    });
+    assert.deepEqual(scopeFiles(["buildSrc/src/main/java/b/B.java"], defaults), {
+      problems: [{ path: "project.exclude", message: 'excludes every .java file under sourceRoots ["**/src/main/java"]. Narrow the exclude globs.' }],
     });
     // No .java file at all is not a scope problem: there is simply nothing to analyze.
     assert.deepEqual(scopeFiles([], project(["src/main/java"])), { files: [] });
@@ -106,6 +120,33 @@ describe("analyzeProject (ADR-0010)", () => {
     assert.equal(result.blueprint?.ok, false);
     assert.deepEqual(result.blueprint?.ok === false && result.blueprint.problems.map((p) => p.path), ["project.sourceRoots"]);
     assert.deepEqual(sourceTypes(result.graph.nodes), ["a.A"]);
+  });
+
+  test("without project, sources at any depth are analyzed, minus test sources and buildSrc (ADR-0012)", async () => {
+    const root = write(join(temp, "defaults"), {
+      "blueprint.yml": "version: 1\nlayers:\n  a: { packages: ['a..'] }\n",
+      "src/main/java/r/R.java": "package r; public class R {}",
+      "app/src/main/java/a/A.java": "package a; class A {}",
+      "svc/order/src/main/java/o/O.java": "package o; class O {}",
+      "app/src/test/java/a/AT.java": "package a; class AT {}",
+      "app/src/test/resources/p/src/main/java/f/F.java": "package f; class F {}",
+      "buildSrc/src/main/java/b/B.java": "package b; class B {}",
+      "tools/x/X.java": "package x; class X {}",
+    });
+    const result = await analyzeProject(root);
+    assert.equal(result.blueprint?.ok, true);
+    assert.deepEqual(sourceTypes(result.graph.nodes).sort(), ["a.A", "o.O", "r.R"]);
+  });
+
+  test("written source roots are analyzed whole: no default exclude takes a test root away (ADR-0012)", async () => {
+    const root = write(join(temp, "with-tests"), {
+      "blueprint.yml": "version: 1\nproject:\n  sourceRoots: [src/main/java, src/test/java]\nlayers:\n  a: { packages: ['a..'] }\n",
+      "src/main/java/a/A.java": "package a; class A {}",
+      "src/test/java/a/AT.java": "package a; class AT {}",
+    });
+    const result = await analyzeProject(root);
+    assert.equal(result.blueprint?.ok, true);
+    assert.deepEqual(sourceTypes(result.graph.nodes).sort(), ["a.A", "a.AT"]);
   });
 
   test("a mistyped source root is a problem, not a module silently missing from the analysis", async () => {

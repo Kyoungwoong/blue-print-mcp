@@ -62,7 +62,7 @@ npm install && npm run build
 
 도구는 그 디렉터리만 읽고, 경로를 매개변수로 받지 않습니다 ([ADR-0008](docs/adr/0008-mcp-server-adapter.md)).
 
-그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`(기본 `src/main/java`)와 `exclude` 범위의 `.java`만 분석합니다.** 멀티 모듈 프로젝트처럼 소스가 모듈 디렉터리 아래에 있으면 `sourceRoots: ["*/src/main/java"]`처럼 적습니다. 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
+그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`와 `exclude` 범위의 `.java`만 분석합니다.** 둘 다 쓰지 않으면 모든 깊이의 `src/main/java`(`**/src/main/java`)에서 테스트 소스(`**/src/test/**`)와 Gradle `buildSrc`를 뺀 범위이므로, 단일 모듈과 멀티 모듈 모두 그대로 동작합니다. `sourceRoots`나 `exclude`를 쓰면 그 범위가 그대로 쓰이고 기본 제외는 적용되지 않으니, 필요하면 함께 적습니다([ADR-0012](docs/adr/0012-default-source-roots.md)). 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
 
 ---
 

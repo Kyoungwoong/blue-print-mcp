@@ -45,7 +45,7 @@ export { renderDependencyGraph } from "./core/output/graph-view.ts";
 export { EXAMPLE_BLUEPRINT, renderBlueprintProblems, renderMissingBlueprint, renderViolations } from "./core/output/violation-view.ts";
 export type { SeverityFilter, ViolationOutputOptions, ViolationQuery } from "./core/output/violation-view.ts";
 export { scopeFiles } from "./core/rules/scope.ts";
-export { DEFAULT_SOURCE_ROOTS, parseBlueprint, UNASSIGNED_RULE } from "./core/rules/config.ts";
+export { DEFAULT_EXCLUDE, DEFAULT_SOURCE_ROOTS, parseBlueprint, UNASSIGNED_RULE } from "./core/rules/config.ts";
 export type {
   Blueprint,
   BlueprintResult,

@@ -41,6 +41,10 @@ export function scopeFiles(paths: readonly string[], project: Blueprint["project
     return problems.length > 0 ? { problems } : { files };
   }
   const listed = JSON.stringify(project.sourceRoots);
+  if (underRoot.length > 0 && project.excludeIsDefault) {
+    const message = `is not set, and the default exclude ${JSON.stringify(project.exclude)} removes every .java file under the default ${listed}. Set sourceRoots to the directories to analyze; the default exclude then no longer applies.`;
+    return { problems: [{ path: "project.sourceRoots", message }] };
+  }
   if (underRoot.length > 0) {
     return { problems: [{ path: "project.exclude", message: `excludes every .java file under sourceRoots ${listed}. Narrow the exclude globs.` }] };
   }

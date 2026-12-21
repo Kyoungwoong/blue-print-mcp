@@ -58,7 +58,13 @@ export interface IgnoreEntry {
 
 export interface Blueprint {
   version: 1;
-  project: { sourceRoots: string[]; basePackage?: string; exclude: string[] };
+  project: {
+    sourceRoots: string[];
+    basePackage?: string;
+    exclude: string[];
+    /** Set when neither sourceRoots nor exclude is written, so the default exclude applies (ADR-0012). */
+    excludeIsDefault?: true;
+  };
   layers: NamedSelector[];
   modules: NamedSelector[];
   unassigned: Severity;
@@ -77,13 +83,24 @@ export interface ConfigProblem {
 export type BlueprintResult = { ok: true; blueprint: Blueprint } | { ok: false; problems: ConfigProblem[] };
 
 export const UNASSIGNED_RULE = "unassigned-class";
-export const DEFAULT_SOURCE_ROOTS: readonly string[] = ["src/main/java"];
+/** Main sources at any depth: the root of a single module or of modules below it (ADR-0012). */
+export const DEFAULT_SOURCE_ROOTS: readonly string[] = ["**/src/main/java"];
+/**
+ * Test sources (and the projects kept in test resources) and Gradle build logic. Applies only with
+ * the default sourceRoots: roots the user wrote are analyzed whole (ADR-0012).
+ */
+export const DEFAULT_EXCLUDE: readonly string[] = ["**/src/test/**", "buildSrc/**"];
 
 const SEVERITIES: readonly Severity[] = ["error", "warning", "off"];
 const RULE_TYPES = ["layers", "modules", "forbidden", "no-cycles"] as const;
 const LEVELS: readonly CycleLevel[] = ["class", "package", "module"];
 const SELECTOR_KEYS = ["packages", "annotations", "classNames"] as const;
 const QUALIFIED_NAME = /^[\p{L}\p{N}_$]+(\.[\p{L}\p{N}_$]+)*$/u;
+
+const useDefaultExclude = (project: Blueprint["project"]) => {
+  project.exclude = [...DEFAULT_EXCLUDE];
+  project.excludeIsDefault = true;
+};
 
 const list = (values: readonly string[]) => values.map((v) => `"${v}"`).join(", ");
 
@@ -418,7 +435,8 @@ export function parseBlueprint(text: string): BlueprintResult {
 
   const project: Blueprint["project"] = { sourceRoots: [...DEFAULT_SOURCE_ROOTS], exclude: [] };
   const projectNode = top.get("project");
-  if (projectNode) {
+  if (!projectNode) useDefaultExclude(project);
+  else {
     const fields = r.map(projectNode.value, "project", ["sourceRoots", "basePackage", "exclude"]);
     const roots = fields?.get("sourceRoots");
     if (roots) {
@@ -427,6 +445,7 @@ export function parseBlueprint(text: string): BlueprintResult {
     }
     const exclude = fields?.get("exclude");
     if (exclude) project.exclude = r.strings(exclude.value, "project.exclude", pathPatternError) ?? [];
+    if (!roots && !exclude) useDefaultExclude(project);
     const base = fields?.get("basePackage");
     if (base) {
       const value = r.string(base.value, "project.basePackage");

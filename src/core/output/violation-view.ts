@@ -317,7 +317,9 @@ export function renderBlueprintProblems(problems: readonly ConfigProblem[]): Out
 /** A minimal, valid blueprint.yml: something to start from (checked by a test). */
 export const EXAMPLE_BLUEPRINT: readonly string[] = [
   "version: 1",
-  "# project: { sourceRoots: [src/main/java] }  # the default",
+  "# project:  # the defaults; writing sourceRoots or exclude drops this exclude",
+  '#   sourceRoots: ["**/src/main/java"]',
+  '#   exclude: ["**/src/test/**", "buildSrc/**"]',
   "layers:",
   '  presentation: { packages: ["..controller.."] }',
   '  application: { packages: ["..service.."] }',

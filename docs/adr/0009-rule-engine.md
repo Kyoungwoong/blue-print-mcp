@@ -1,6 +1,6 @@
 # ADR-0009: 규칙 엔진은 `blueprint.yml`을 위치가 붙은 오류로 검증하고, 타입 선언의 표지를 그래프에 더한다
 
-- **상태:** Accepted
+- **상태:** Accepted (`project.sourceRoots`·`exclude`의 기본값은 [ADR-0012](0012-default-source-roots.md)로 대체)
 - **날짜:** 2026-12-18
 
 ## 맥락 (Context)
