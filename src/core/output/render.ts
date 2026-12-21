@@ -6,7 +6,8 @@ import { clip, clipMiddle } from "./text.ts";
 
 export const DEFAULT_BUDGET = 12_000;
 export const MIN_BUDGET = 5_000;
-export const MAX_BUDGET = 40_000;
+/** ADR-0011: with the progress overflow (+1,500), 19,500 characters stay under 10,000 tokens. */
+export const MAX_BUDGET = 18_000;
 
 /** Per-element caps (ADR-0007 "예산"). Each cap includes the element's own fixed text. */
 export const LIMITS = {
@@ -29,7 +30,7 @@ export type OutputResult = { ok: true; text: string } | { ok: false; text: strin
 /** The unit that is never split across pages. */
 export interface OutputItem {
   label: string;
-  /** "file:line" strings; dropped from the end first when the item is too long. */
+  /** "file:line" strings (or other trailing details, e.g. candidates); dropped from the end first when the item is too long. */
   locations?: readonly string[];
 }
 

@@ -10,7 +10,7 @@ import {
   byList,
   byString,
   commonPrefix,
-  diagnosticLines,
+  diagnosticCountLine,
   edgeItem,
   incompleteness,
   invalidParameter,
@@ -301,7 +301,7 @@ function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery): O
   ].filter(Boolean);
   if (scope.length > 0) summary.scope = `Scope: ${scope.join(" ")}.`;
 
-  return { summary, groups, diagnostics: diagnosticLines(graph), params: serialize(q) };
+  return { summary, groups, diagnostics: diagnosticCountLine(graph), params: serialize(q) };
 }
 
 /** Problems in blueprint.yml (ADR-0009), each with its line and key path. */

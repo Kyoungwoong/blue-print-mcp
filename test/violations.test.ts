@@ -209,6 +209,29 @@ describe("violation view: order, heads and hints", () => {
   });
 });
 
+describe("violation view: diagnostics (ADR-0011)", () => {
+  test("only the counts by code and where to list them, no examples", () => {
+    const b = new GraphBuilder();
+    b.addNode({ id: "a.X", name: "X", namespace: "a", origin: "source" });
+    b.addNode({ id: "b.Y", name: "Y", namespace: "b", origin: "source" });
+    b.addEdge("a.X", "b.Y", "uses", { file: "F.java", line: 1 });
+    const diagnostics = [
+      { code: "unresolved" as const, file: "a/X.java", line: 2, message: "Ghost could not be resolved to a type.", name: "Ghost", count: 3 },
+      { code: "external-candidate" as const, file: "a/X.java", line: 4, message: "", name: "Maybe", count: 1 },
+      { code: "syntax-error" as const, file: "z/Z.java", line: 5, message: "", count: 1 },
+    ];
+    const g = b.build(diagnostics, 3, 1, { total: 100, resolvedSource: 96, resolvedExternal: 0, unresolved: 3, ambiguous: 0, externalCandidate: 1 });
+    const text = renderViolations(g, load(yaml("version: 1", "rules:", "  - { id: no-b, type: forbidden, from: { packages: ['a..'] }, to: { packages: ['b..'] } }"))).text;
+    const lines = text.split("\n");
+    assert.match(lines[0]!, / Incomplete: 1 file with syntax errors, 3\.0% of references unresolved\.$/);
+    assert.deepEqual(lines.slice(-2), [
+      "",
+      'Diagnostics: 1 syntax-error, 3 unresolved, 1 external-candidate. List them with get_dependency_graph section="diagnostics".',
+    ]);
+    assert.ok(!text.includes("Ghost"), "no example names");
+  });
+});
+
 describe("violation view: narrowing errors", () => {
   const g = graph(["a.X", "b.Y"], [["a.X", "b.Y"]]);
   const b = load(yaml("version: 1", "layers:", "  a: { packages: ['a..'] }", "  b: { packages: ['b..'] }", "rules:", "  - { id: d, type: layers, allow: {} }"));
@@ -250,7 +273,7 @@ describe("violation view: narrowing errors", () => {
 
   test("a bad severity or budget", () => {
     assert.match(renderViolations(g, b, { query: { severity: "fatal" as never } }).text, /^Error \(invalid-parameter\): severity must be one of error, warning, got "fatal"\./);
-    assert.match(renderViolations(g, b, { budget: 100 }).text, /^Error \(invalid-parameter\): budget must be an integer from 5000 to 40000/);
+    assert.match(renderViolations(g, b, { budget: 100 }).text, /^Error \(invalid-parameter\): budget must be an integer from 5000 to 18000/);
   });
 
   test("overlapping selectors are a blueprint error, not a page", () => {

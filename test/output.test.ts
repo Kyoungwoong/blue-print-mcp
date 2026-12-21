@@ -187,12 +187,13 @@ describe("layout", () => {
 });
 
 describe("errors", () => {
-  test("budget outside 5,000-40,000 is an invalid parameter", () => {
-    for (const budget of [4_999, 40_001, 12_000.5]) {
+  test("budget outside 5,000-18,000 is an invalid parameter (ADR-0011)", () => {
+    for (const budget of [4_999, 18_001, 12_000.5]) {
       const r = renderDocument(doc([[1]]), budget);
       assert.equal(r.ok, false);
       assert.match(r.text, /^Error \(invalid-parameter\): budget must be/);
     }
+    for (const budget of [5_000, 18_000]) assert.equal(renderDocument(doc([[1]]), budget).ok, true, String(budget));
   });
   test("narrowing parameters over 500 bytes are rejected by the renderer too", () => {
     const r = renderDocument(doc([[1]], { params: JSON.stringify({ n: "x".repeat(500) }) }), 12_000);
@@ -340,6 +341,44 @@ describe("dependency graph view", async () => {
     ]);
   });
 
+  test("incoming (ADR-0011): packages by how much others use them, each with who uses it", () => {
+    const r = renderDependencyGraph(g, { query: { section: "dependencies", direction: "incoming" } });
+    assert.equal(
+      r.text,
+      [
+        'Dependency graph: 8 files, 8 source types in 4 packages, 5 type edges between packages, 1 package cycle, 2 type cycles. Scope: section="dependencies" direction="incoming".',
+        "",
+        "## com.shop.common: 1 type, 2 in, 0 out",
+        "### <- com.shop.order (1 type edge)",
+        `- Order -> Money [import,uses] x2 (${order}/Order.java:3, :7)`,
+        "### <- com.shop.payment (1 type edge)",
+        `- PaymentService -> Money [import,uses] x3 (${payment}/PaymentService.java:3, :10, :12)`,
+        "",
+        "## com.shop.order: 3 types, 2 in, 2 out",
+        "### <- com.shop.payment (2 type edges)",
+        `- PaymentService -> Order [import,uses] x2 (${payment}/PaymentService.java:4, :10)`,
+        `- PaymentService -> OrderService [import,uses] x2 (${payment}/PaymentService.java:5, :8)`,
+        "",
+        "## com.shop.payment: 1 type, 1 in, 3 out",
+        "### <- com.shop.order (1 type edge)",
+        `- OrderService -> PaymentService [import,uses] x3 (${order}/OrderService.java:3, :9, :11)`,
+        "",
+        "## com.shop.inventory: 3 types, 0 in, 0 out",
+        "### not used by other packages",
+        "- (none)",
+      ].join("\n"),
+    );
+  });
+
+  test("incoming: namespaces picks the packages being used; cycles do not depend on the direction", () => {
+    const users = renderDependencyGraph(g, { query: { namespaces: ["com.shop.order"], direction: "incoming" } }).text.split("\n");
+    assert.match(users[0]!, / Scope: namespaces=\["com\.shop\.order"\] direction="incoming"\.$/);
+    assert.deepEqual(users.filter((l) => l.startsWith("## ")), ["## Package cycles: 1", "## Type cycles: 1", "## com.shop.order: 3 types, 2 in, 2 out"]);
+    const cycles = (direction: "incoming" | "outgoing") =>
+      renderDependencyGraph(g, { query: { section: "cycles", direction } }).text.split("\n").slice(1);
+    assert.deepEqual(cycles("incoming"), cycles("outgoing"));
+  });
+
   test("the first line says when the analysis is incomplete", async () => {
     const broken = await analyzeJavaProject(fixture("broken"));
     assert.match(renderDependencyGraph(broken).text.split("\n")[0]!, / type cycles\. Incomplete: 2 files with syntax errors\.$/);
@@ -348,7 +387,8 @@ describe("dependency graph view", async () => {
   test("invalid parameters are errors with the next action", () => {
     const r = renderDependencyGraph(g, { query: { section: "everything" as never } });
     assert.equal(r.ok, false);
-    assert.match(r.text, /^Error \(invalid-parameter\): section must be one of all, cycles, dependencies/);
+    assert.match(r.text, /^Error \(invalid-parameter\): section must be one of all, cycles, dependencies, diagnostics/);
+    assert.match(renderDependencyGraph(g, { query: { direction: "up" as never } }).text, /^Error \(invalid-parameter\): direction must be one of outgoing, incoming/);
     assert.equal(renderDependencyGraph(g, { cursor: "nope!" }).ok, false);
     // A cursor is only bytes: parameters read back from it are validated like explicit ones.
     for (const params of ["{}", "null", '{"namespaces":[],"section":"bogus"}', '{"namespaces":[1],"section":"all"}']) {
@@ -396,6 +436,25 @@ describe("dependency graph view: ordering and pages", () => {
     ]);
   });
 
+  test("incoming: packages by incoming type edges, users by their type edges, ties by name", () => {
+    const heads = renderDependencyGraph(graph, { query: { section: "dependencies", direction: "incoming" } }).text.split("\n").filter((l) => l.startsWith("#"));
+    assert.deepEqual(heads, [
+      "## p3: 1 type, 2 in, 0 out",
+      "### <- p2 (2 type edges)",
+      "## p0: 2 types, 1 in, 1 out",
+      "### <- p2 (1 type edge)",
+      "## p2: 2 types, 1 in, 3 out",
+      "### <- p0 (1 type edge)",
+      "## p1: 3 types, 0 in, 0 out",
+      "### not used by other packages",
+    ]);
+    const u = new GraphBuilder();
+    for (const id of ["a.A", "z.Z1", "z.Z2", "t.T"]) u.addNode({ id, name: id, namespace: id.slice(0, 1), origin: "source" });
+    for (const from of ["a.A", "z.Z1", "z.Z2"]) u.addEdge(from, "t.T", "uses", { file: `${from}.java`, line: 1 });
+    const users = renderDependencyGraph(u.build([], 4, 0, empty), { query: { namespaces: ["t"], direction: "incoming" } }).text;
+    assert.deepEqual(users.split("\n").filter((l) => l.startsWith("### ")), ["### <- z (2 type edges)", "### <- a (1 type edge)"]);
+  });
+
   test("unresolved share and diagnostics: counts summed per code, codes in fixed order, three examples", () => {
     const d = new GraphBuilder();
     d.addNode({ id: "a.A", name: "A", namespace: "a", origin: "source" });
@@ -440,8 +499,97 @@ describe("dependency graph view: ordering and pages", () => {
     const changed = renderDependencyGraph(huge, { cursor, query: { section: "all" }, budget: 5_000 });
     assert.equal(changed.ok, false);
     assert.match(changed.text, /^Error \(invalid-parameter\): the narrowing parameters differ/);
+    const incoming = renderDependencyGraph(huge, { query: { section: "dependencies", direction: "incoming" }, budget: 5_000 }).text;
+    assert.match(incoming, /narrow with namespaces=\["b"\]\./);
+    const flipped = renderDependencyGraph(huge, { cursor: cursorOf(incoming)!, query: { direction: "outgoing" }, budget: 5_000 });
+    assert.match(flipped.text, /^Error \(invalid-parameter\): the narrowing parameters differ/);
     const narrowed = cursorOf(renderDependencyGraph(huge, { query: { namespaces: ["a"] }, budget: 5_000 }).text)!;
     const gone = renderDependencyGraph(graph, { cursor: narrowed, budget: 5_000 });
     assert.equal(gone.text, "Error (stale-cursor): namespaces in this cursor no longer exist: \"a\".\nNext: Call again without cursor to start from the first page.");
+  });
+});
+
+describe("dependency graph view: diagnostics (ADR-0011)", () => {
+  const b = new GraphBuilder();
+  for (const [id, file] of [["a.A", "a/A.java"], ["b.B", "b/B.java"], ["c.C", "c/C.java"]] as const) {
+    b.addNode({ id, name: id.slice(2), namespace: id.slice(0, 1), origin: "source", file, line: 1 });
+  }
+  // A package cycle, so a diagnostics listing that let cycles in would show it.
+  b.addEdge("a.A", "b.B", "uses", { file: "a/A.java", line: 2 });
+  b.addEdge("b.B", "a.A", "uses", { file: "b/B.java", line: 2 });
+  const unresolved = (file: string, line: number, name: string, count = 1) =>
+    ({ code: "unresolved" as const, file, line, message: `${name} could not be resolved to a type.`, name, count });
+  // Input order is the opposite of every expected order: code, file weight, path, line.
+  const diagnostics = [
+    { code: "external-candidate" as const, file: "c/C.java", line: 4, message: "Maybe is not in the sources.", name: "Maybe", count: 1 },
+    unresolved("c/C.java", 1, "Nope"),
+    unresolved("a/A.java", 3, "Zed"),
+    unresolved("b/B.java", 7, "Other"),
+    unresolved("b/B.java", 2, "Ghost", 3),
+    { code: "ambiguous" as const, file: "a/A.java", line: 9, message: "Shared matches more than one type.", name: "Shared", candidates: ["x.Shared", "y.Shared"], count: 2 },
+    { code: "duplicate-type" as const, file: "b/Dup.java", line: 1, message: "Type b.B is also declared in b/B.java; this declaration is ignored.", name: "b.B", count: 1 },
+    { code: "syntax-error" as const, file: "z/Z.java", line: 5, message: "File has syntax errors.", count: 1 },
+  ];
+  const empty = { total: 0, resolvedSource: 0, resolvedExternal: 0, unresolved: 0, ambiguous: 0, externalCandidate: 0 };
+  const graph = b.build(diagnostics, 5, 1, empty);
+
+  test("by code, then files by how many, then lines; no summary of themselves in the tail", () => {
+    const lines = renderDependencyGraph(graph, { query: { section: "diagnostics" } }).text.split("\n");
+    assert.match(lines[0]!, / Scope: section="diagnostics"\.$/);
+    assert.deepEqual(lines.slice(1), [
+      "",
+      "## syntax-error: 1 in 1 file",
+      "### z/Z.java (1)",
+      "- line 5: File has syntax errors.",
+      "",
+      "## duplicate-type: 1 in 1 file",
+      "### b/Dup.java (1)",
+      "- line 1: Type b.B is also declared in b/B.java; this declaration is ignored.",
+      "",
+      "## ambiguous: 2 in 1 file",
+      "### a/A.java (2)",
+      "- line 9 (x2): Shared matches more than one type. (x.Shared, y.Shared)",
+      "",
+      "## unresolved: 6 in 3 files",
+      "### b/B.java (4)",
+      "- line 2 (x3): Ghost could not be resolved to a type.",
+      "- line 7: Other could not be resolved to a type.",
+      "### a/A.java (1)",
+      "- line 3: Zed could not be resolved to a type.",
+      "### c/C.java (1)",
+      "- line 1: Nope could not be resolved to a type.",
+      "",
+      "## external-candidate: 1 in 1 file",
+      "### c/C.java (1)",
+      "- line 4: Maybe is not in the sources.",
+    ]);
+  });
+
+  test("namespaces picks the files of those packages, and says how many are in files of no package", () => {
+    const lines = renderDependencyGraph(graph, { query: { section: "diagnostics", namespaces: ["a"] } }).text.split("\n");
+    assert.deepEqual(lines.slice(1), [
+      "",
+      "## ambiguous: 2 in 1 file",
+      "### a/A.java (2)",
+      "- line 9 (x2): Shared matches more than one type. (x.Shared, y.Shared)",
+      "",
+      "## unresolved: 1 in 1 file",
+      "### a/A.java (1)",
+      "- line 3: Zed could not be resolved to a type.",
+      "",
+      "2 diagnostics are in files that belong to no package; call without namespaces to see them.",
+    ]);
+    const clean = new GraphBuilder();
+    clean.addNode({ id: "a.A", name: "A", namespace: "a", origin: "source", file: "a/A.java", line: 1 });
+    assert.deepEqual(renderDependencyGraph(clean.build([], 1, 0, empty), { query: { section: "diagnostics" } }).text.split("\n").slice(1), [
+      "",
+      "Nothing to show for this scope.",
+    ]);
+  });
+
+  test("other sections keep the summary with examples, and list no diagnostics", () => {
+    const text = renderDependencyGraph(graph).text;
+    assert.ok(!text.includes("## unresolved"));
+    assert.match(text, /\nDiagnostics: 1 syntax-error, 1 duplicate-type, 2 ambiguous, 6 unresolved, 1 external-candidate\.\n- z\/Z\.java:5 syntax-error\n/);
   });
 });
