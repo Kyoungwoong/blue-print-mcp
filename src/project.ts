@@ -122,10 +122,10 @@ export interface ImpactAnalysis extends ProjectAnalysis {
 const pathKey = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
 
 /**
- * Root-relative "/" paths of the changed files, each once, or the ones outside the root. A path
+ * Root-relative "/" paths of the changed files, each once, and the ones outside the root. A path
  * is relative to the root or absolute inside it, with "/" or "\" separators.
  */
-function changedPaths(root: string, files: readonly string[]): { paths: string[] } | { outside: string[] } {
+function splitPaths(root: string, files: readonly string[]): { paths: string[]; outside: string[] } {
   const base = resolve(root);
   const paths = new Map<string, string>();
   const outside: string[] = [];
@@ -139,7 +139,12 @@ function changedPaths(root: string, files: readonly string[]): { paths: string[]
     const path = rel.split(sep).join("/");
     if (!paths.has(pathKey(path))) paths.set(pathKey(path), path);
   }
-  return outside.length > 0 ? { outside } : { paths: [...paths.values()] };
+  return { paths: [...paths.values()], outside };
+}
+
+/** Root-relative "/" paths of the files inside the root, each once, in the order given; the others are dropped. */
+export function pathsInsideRoot(root: string, files: readonly string[]): string[] {
+  return splitPaths(root, files).paths;
 }
 
 /**
@@ -148,8 +153,8 @@ function changedPaths(root: string, files: readonly string[]): { paths: string[]
  * files classified against it. Paths outside the root are refused before any analysis.
  */
 export async function analyzeImpactProject(root: string, files: readonly string[], options: CollectOptions = {}): Promise<ImpactAnalysis | { outside: string[] }> {
-  const given = changedPaths(root, files);
-  if ("outside" in given) return given;
+  const given = splitPaths(root, files);
+  if (given.outside.length > 0) return { outside: given.outside };
   const { paths, selected, blueprint } = loadScope(root, options);
   const analyzed = [...new Set([...selected, ...paths.filter(isTestSource)])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const sources = readSources(root, analyzed).map((f) => (isTestSource(f.path) ? { ...f, test: true } : f));

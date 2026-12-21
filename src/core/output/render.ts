@@ -116,8 +116,8 @@ export function fingerprint(doc: OutputDocument): string {
   return hash.digest().subarray(0, FINGERPRINT_BYTES).toString("hex");
 }
 
-/** "- label (loc, loc, +N)" within LIMITS.item: locations go first, then the middle of the label. */
-export function renderItem(item: OutputItem): string {
+/** "- label (loc, loc, +N)" within `max` (LIMITS.item): locations go first, then the middle of the label. */
+export function renderItem(item: OutputItem, max: number = LIMITS.item): string {
   const locations = item.locations ?? [];
   const line = (shown: number) => {
     const parts = locations.slice(0, shown);
@@ -126,10 +126,10 @@ export function renderItem(item: OutputItem): string {
   };
   for (let shown = locations.length; shown >= 0; shown--) {
     const text = `- ${item.label}${line(shown)}`;
-    if (text.length <= LIMITS.item) return text;
+    if (text.length <= max) return text;
   }
   const suffix = line(0);
-  return `- ${clipMiddle(item.label, LIMITS.item - 2 - suffix.length)}${suffix}`;
+  return `- ${clipMiddle(item.label, max - 2 - suffix.length)}${suffix}`;
 }
 
 const head = (prefix: string, text: string, max: number, continued: boolean) =>

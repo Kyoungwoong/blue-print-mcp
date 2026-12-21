@@ -120,6 +120,7 @@ const reasonSuffix = (reason: string | undefined) => (reason ? ` ${clip(reason, 
 
 interface RankedGroup {
   group: OutputGroup;
+  rule: string;
   severity: number;
   unassigned: boolean;
   /** Related source types (declared rules) or classes (unassigned axes). */
@@ -209,16 +210,12 @@ function staleGroup(entries: readonly IgnoreEntry[]): OutputGroup {
   };
 }
 
-function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery): OutputDocument {
+/**
+ * One group per rule (per axis for unassigned classes), ranked: errors first, declared rules before
+ * unassigned classes, then by related types, then declaration order. Also used by the hook report (ADR-0014).
+ */
+export function ruleGroups(graph: DependencyGraph, report: RuleReport, selected: readonly Violation[]): { group: OutputGroup; rule: string }[] {
   const nodeOf = new Map(graph.nodes.map((n) => [n.id, n]));
-  const inNamespaces = q.namespaces.length === 0 ? () => true : namespaceFilter(q.namespaces);
-  const selected = report.violations.filter(
-    (v) =>
-      (q.rules.length === 0 || q.rules.includes(v.rule)) &&
-      (q.severity === "all" || v.severity === q.severity) &&
-      (v.kind === "unassigned" ? inNamespaces(v.namespace) : v.kind === "cycle" ? v.namespaces.some(inNamespaces) : inNamespaces(nodeOf.get(v.from)!.namespace)),
-  );
-
   const declared = new Map(report.rules.map((r, i) => [r.id, { summary: r, index: i }]));
   const byGroup = new Map<string, Violation[]>();
   for (const v of selected) {
@@ -230,7 +227,6 @@ function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery): O
   for (const [key, violations] of byGroup) {
     const first = violations[0]!;
     const severity = first.severity === "error" ? 0 : 1;
-    const narrow = narrowing(q, { ...q, rules: [first.rule] });
     let group: OutputGroup;
     let weight: number;
     let tie: number;
@@ -267,11 +263,26 @@ function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery): O
       }
       tie = index;
     }
-    if (narrow) group.narrow = narrow;
-    ranked.push({ group, severity, unassigned: first.kind === "unassigned", weight, tie });
+    ranked.push({ group, rule: first.rule, severity, unassigned: first.kind === "unassigned", weight, tie });
   }
   ranked.sort((a, b) => a.severity - b.severity || Number(a.unassigned) - Number(b.unassigned) || b.weight - a.weight || a.tie - b.tie);
-  const groups = ranked.map((r) => r.group);
+  return ranked.map(({ group, rule }) => ({ group, rule }));
+}
+
+function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery): OutputDocument {
+  const nodeOf = new Map(graph.nodes.map((n) => [n.id, n]));
+  const inNamespaces = q.namespaces.length === 0 ? () => true : namespaceFilter(q.namespaces);
+  const selected = report.violations.filter(
+    (v) =>
+      (q.rules.length === 0 || q.rules.includes(v.rule)) &&
+      (q.severity === "all" || v.severity === q.severity) &&
+      (v.kind === "unassigned" ? inNamespaces(v.namespace) : v.kind === "cycle" ? v.namespaces.some(inNamespaces) : inNamespaces(nodeOf.get(v.from)!.namespace)),
+  );
+  const groups = ruleGroups(graph, report, selected).map(({ group, rule }) => {
+    const narrow = narrowing(q, { ...q, rules: [rule] });
+    if (narrow) group.narrow = narrow;
+    return group;
+  });
 
   // Stale exceptions are about the rule file, not the code: shown unless the call narrows to code.
   const stale = report.staleIgnores.filter((e) => q.rules.length === 0 || q.rules.includes(e.rule));

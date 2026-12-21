@@ -27,6 +27,7 @@ export {
   DEFAULT_BUILD_OUTPUT_DIRS,
   DEFAULT_EXCLUDED_DIRS,
   listJavaFiles,
+  pathsInsideRoot,
 } from "./project.ts";
 export type { CollectOptions, ImpactAnalysis, ProjectAnalysis } from "./project.ts";
 export { computeChangeImpact, UNMAPPED_ORDER } from "./core/impact.ts";
@@ -91,3 +92,7 @@ export { nameMatcher, namespaceMatcher, namespacePatternError, pathMatcher, path
 export type { GraphOutputOptions, GraphQuery, GraphSection } from "./core/output/graph-view.ts";
 export { changedFilesError, MAX_CHANGED_FILES, renderChangeImpact, renderOutsideRoot } from "./core/output/impact-view.ts";
 export type { ImpactOutputOptions, ImpactQuery, ImpactSection } from "./core/output/impact-view.ts";
+export { HOOK_BUDGET, renderHookReport, violationsOfChangedTypes } from "./core/output/hook-view.ts";
+export type { HookReportInput, HookRules } from "./core/output/hook-view.ts";
+export { ruleGroups } from "./core/output/violation-view.ts";
+export { reportChanges } from "./change-report.ts";
