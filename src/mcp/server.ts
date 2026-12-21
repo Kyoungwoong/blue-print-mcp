@@ -69,7 +69,7 @@ const graphInput = z.strictObject({
     .min(MIN_BUDGET)
     .max(MAX_BUDGET)
     .optional()
-    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}. When a reply is cut, narrow it rather than raising this.`),
+    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}. When a reply is cut, narrow with namespaces, section or direction rather than raising this.`),
   cursor: z.string().optional().describe("The cursor from the previous reply, to get the next page."),
 });
 
@@ -83,7 +83,7 @@ const violationInput = z.strictObject({
     .min(MIN_BUDGET)
     .max(MAX_BUDGET)
     .optional()
-    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}. When a reply is cut, narrow it rather than raising this.`),
+    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}. When a reply is cut, narrow with rules, severity or namespaces rather than raising this.`),
   cursor: z.string().optional().describe("The cursor from the previous reply, to get the next page."),
 });
 

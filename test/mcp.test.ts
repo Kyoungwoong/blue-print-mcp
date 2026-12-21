@@ -54,7 +54,7 @@ describe("MCP adapter", () => {
     assert.deepEqual(tools.map((t) => t.name), ["get_dependency_graph", "detect_architecture_violation"]);
     const tool = tools[0]!;
     assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
-    const schema = tool.inputSchema as { properties: Record<string, { type?: string; enum?: string[]; minimum?: number; maximum?: number }>; required?: string[] };
+    const schema = tool.inputSchema as { properties: Record<string, { type?: string; enum?: string[]; minimum?: number; maximum?: number; description?: string }>; required?: string[] };
     assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "direction", "namespaces", "section"]);
     assert.deepEqual(schema.required ?? [], []);
     assert.equal((schema as { additionalProperties?: unknown }).additionalProperties, false);
@@ -62,6 +62,8 @@ describe("MCP adapter", () => {
     assert.deepEqual(schema.properties.direction?.enum, ["outgoing", "incoming"]);
     assert.equal(schema.properties.budget?.minimum, 5000);
     assert.equal(schema.properties.budget?.maximum, 18000);
+    // ADR-0011: a cut reply should be narrowed, and the budget says with what.
+    assert.match(schema.properties.budget?.description ?? "", /narrow with namespaces, section or direction/);
     assert.equal(schema.properties.namespaces?.type, "array");
     assert.match(tool.description ?? "", /cursor/);
   });
@@ -159,7 +161,8 @@ describe("detect_architecture_violation (ADR-0010)", () => {
     const { tools } = await client.listTools();
     const tool = tools.find((t) => t.name === "detect_architecture_violation")!;
     assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
-    const schema = tool.inputSchema as { properties: Record<string, { enum?: string[] }>; additionalProperties?: unknown };
+    const schema = tool.inputSchema as { properties: Record<string, { enum?: string[]; description?: string }>; additionalProperties?: unknown };
+    assert.match(schema.properties.budget?.description ?? "", /narrow with rules, severity or namespaces/);
     assert.deepEqual(Object.keys(schema.properties).sort(), ["budget", "cursor", "namespaces", "rules", "severity"]);
     assert.deepEqual(schema.properties.severity?.enum, ["error", "warning"]);
     assert.equal(schema.additionalProperties, false);

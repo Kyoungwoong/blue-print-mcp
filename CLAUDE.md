@@ -4,7 +4,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 - 문제 정의와 로드맵: [README.md](README.md)
 - 설계 결정: [docs/adr/](docs/adr/README.md). **작업 전에 관련 ADR을 먼저 읽는다.**
-- 현재 단계: **Phase 2 진행 중** (최소 MCP 서버: `get_dependency_graph`, `detect_architecture_violation` + 도그푸딩). Phase 1 핵심 엔진은 완료
+- 현재 단계: **Phase 2 완료, 다음은 Phase 3** (`analyze_change_impact`, 에이전트 hook 연동). Phase 1 핵심 엔진과 Phase 2 최소 MCP 서버(`get_dependency_graph`, `detect_architecture_violation`, 도그푸딩과 그 반영 ADR-0011)는 완료
 
 ## 작업 원칙
 
