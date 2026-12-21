@@ -1,6 +1,6 @@
 # ADR-0003: 아키텍처 규칙 파일 형식 (`blueprint.yml`)
 
-- **상태:** Accepted
+- **상태:** Accepted (`project.sourceRoots`·`exclude`의 기본값은 [ADR-0012](0012-default-source-roots.md)로 대체)
 - **날짜:** 2026-12-18
 
 ## 맥락 (Context)
