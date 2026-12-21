@@ -1,6 +1,6 @@
 # ADR-0010: `detect_architecture_violation`은 규칙별로 묶은 위반을 내고, 규칙 파일의 분석 범위를 두 도구에 함께 적용한다
 
-- **상태:** Accepted
+- **상태:** Accepted (`budget` 범위는 [ADR-0011](0011-output-revisions-from-dogfooding.md)로 대체)
 - **날짜:** 2026-12-18
 
 ## 맥락 (Context)

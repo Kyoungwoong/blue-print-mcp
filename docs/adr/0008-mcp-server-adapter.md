@@ -1,6 +1,6 @@
 # ADR-0008: MCP 서버는 v2 SDK의 stdio 어댑터로, 분석 루트는 서버 시작 때 정한다
 
-- **상태:** Accepted
+- **상태:** Accepted (`get_dependency_graph`의 `budget` 범위와 `section` 값은 [ADR-0011](0011-output-revisions-from-dogfooding.md)로 대체, `direction` 추가)
 - **날짜:** 2026-12-18
 
 ## 맥락 (Context)
