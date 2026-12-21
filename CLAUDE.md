@@ -4,7 +4,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 - 문제 정의와 로드맵: [README.md](README.md)
 - 설계 결정: [docs/adr/](docs/adr/README.md). **작업 전에 관련 ADR을 먼저 읽는다.**
-- 현재 단계: **Phase 3 진행 중** (`analyze_change_impact` 구현됨(ADR-0013), 다음은 에이전트 hook 연동). Phase 1 핵심 엔진과 Phase 2 최소 MCP 서버(`get_dependency_graph`, `detect_architecture_violation`, 도그푸딩과 그 반영 ADR-0011)는 완료
+- 현재 단계: **Phase 3 진행 중** (`analyze_change_impact`(ADR-0013)와 에이전트 hook(ADR-0014) 구현됨, 다음은 hook 도그푸딩). Phase 1 핵심 엔진과 Phase 2 최소 MCP 서버(`get_dependency_graph`, `detect_architecture_violation`, 도그푸딩과 그 반영 ADR-0011)는 완료
 
 ## 작업 원칙
 
@@ -25,10 +25,12 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 ## 구조와 명령
 
 - `src/core/`: 언어 중립 그래프 모델(ADR-0006), Tarjan SCC, 순환·패키지 뷰, 변경 영향 계산(`impact.ts`: 바뀐 파일 → 바뀐 타입 → 들어오는 간선 너비 우선, ADR-0013). Java를 모른다.
-- `src/core/output/`: LLM용 출력 계층(ADR-0007). `render.ts`가 묶음 문서를 예산 안에 배치하고(개요·생략 안내·진단 요약·커서), 뷰가 분석 결과를 묶음 문서로 바꾼다: `graph-view.ts`(의존 그래프. 나가는·들어오는 방향과 진단 목록, ADR-0011), `violation-view.ts`(규칙 위반, 규칙 파일 없음·오류, ADR-0010), `impact-view.ts`(변경 영향: 직접 → 테스트 → 간접, ADR-0013). 뷰가 함께 쓰는 조각과 커서·매개변수 처리는 `common.ts`. MCP 타입을 쓰지 않고 `{ ok, text }`를 낸다.
+- `src/core/output/`: LLM용 출력 계층(ADR-0007). `render.ts`가 묶음 문서를 예산 안에 배치하고(개요·생략 안내·진단 요약·커서), 뷰가 분석 결과를 묶음 문서로 바꾼다: `graph-view.ts`(의존 그래프. 나가는·들어오는 방향과 진단 목록, ADR-0011), `violation-view.ts`(규칙 위반, 규칙 파일 없음·오류, ADR-0010), `impact-view.ts`(변경 영향: 직접 → 테스트 → 간접, ADR-0013), `hook-view.ts`(hook 보고: 바뀐 타입의 위반 고르기와 4,000자 자체 배치, ADR-0014. 규칙 묶음은 `violation-view.ts`의 `ruleGroups`를 함께 쓴다). 뷰가 함께 쓰는 조각과 커서·매개변수 처리는 `common.ts`. MCP 타입을 쓰지 않고 `{ ok, text }`를 낸다.
 - `src/core/rules/`: 규칙 엔진(ADR-0003, ADR-0009). `config.ts`가 `blueprint.yml`을 `yaml`로 읽어 줄·키 경로가 붙은 문제를 모두 모으고, `pattern.ts`가 패키지·이름·경로 패턴을, `engine.ts`가 그래프 위에서 4종 규칙·unassigned·ignore를 판정해 정렬된 데이터를 내고, `scope.ts`가 `sourceRoots`·`exclude`로 분석할 파일을 고르고, 테스트 소스의 경로 규칙(`isTestSource`)을 둔다. 레이어의 `annotations`는 노드의 `markers`(타입 선언 자체의 어노테이션)와 비교한다.
 - `src/lang/java/`: Java 어댑터. web-tree-sitter 파싱(`parser.ts`, 트리는 이 파일 밖으로 나가지 않음), 사실 추출(`extract.ts`), 이름 해석과 그래프 생성(`analyze.ts`). `test` 표시가 붙은 소스의 타입은 테스트가 아닌 파일의 해석 후보가 아니다(ADR-0013).
 - `src/project.ts`: 디렉터리에서 `.java`만 모아 분석. `analyzeProject`는 루트의 `blueprint.yml`을 먼저 읽고, 올바르면 그 범위의 파일만 분석한다(두 도구가 쓰는 입구, ADR-0010). `analyzeImpactProject`는 그 범위에 테스트 소스를 더하고, 바뀐 파일 경로를 정규화·분류한다(영향 도구의 입구, ADR-0013). `src/index.ts`: 공개 API.
+- `src/change-report.ts`: hook의 분석 입구. 루트와 바뀐 파일 목록 → 보고 텍스트(또는 없음). 에이전트를 모른다(ADR-0014).
+- `src/hook/`: Claude Code hook 어댑터(ADR-0014). `claude.ts`가 hook 입력 파싱, 세션별 기록 파일(임시 디렉터리), `stop_hook_active`, 출력 JSON을 맡고, `main.ts`가 `record`·`report [--root DIR]` 명령이다. 실패해도 exit 0과 stderr 한 줄로 끝나 에이전트를 막지 않는다. MCP SDK·zod·`src/mcp/`를 쓰지 않고, `src/hook/` 밖에서는 이 디렉터리를 가져오지 않는다(`test/mcp.test.ts`가 검사).
 - `src/mcp/`: MCP 어댑터(ADR-0008). `server.ts`가 도구를 등록하고 출력 계층의 `{ ok, text }`를 MCP 결과로 바꾸며, `main.ts`가 시작 인자로 받은 루트 하나를 stdio로 서비스한다(전송 오류는 `log.ts`가 한 줄·길이 상한으로 stderr에 남긴다). MCP SDK와 zod는 이 디렉터리에서만 쓴다(`test/mcp.test.ts`가 의존 방향을 검사).
 - `grammars/`: 저장소에 포함한 문법 `.wasm` (ADR-0004). 갱신은 `npm run grammar:update -- <버전>`.
 - `npm test`(엔진, Node의 TS 실행), `npm run typecheck`, `npm run build`, `npm run test:hooks`.

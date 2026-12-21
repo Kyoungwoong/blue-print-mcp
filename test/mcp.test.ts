@@ -316,21 +316,34 @@ describe("analyze_change_impact (ADR-0013)", () => {
   });
 });
 
-describe("dependency direction (ADR-0008)", () => {
-  // Everything under src/ except src/mcp/ is the engine and its public API.
-  const engineFiles = () =>
+describe("dependency direction (ADR-0008, ADR-0014)", () => {
+  // Everything under src/ except the adapters (src/mcp/, src/hook/) is the engine and its public API.
+  const sourceFiles = () =>
     readdirSync(join(repo, "src"), { recursive: true, encoding: "utf8" })
       .map((file) => file.replaceAll("\\", "/"))
-      .filter((file) => file.endsWith(".ts") && !file.startsWith("mcp/"));
+      .filter((file) => file.endsWith(".ts"));
+  const engineFiles = () => sourceFiles().filter((file) => !file.startsWith("mcp/") && !file.startsWith("hook/"));
+  const read = (file: string) => readFileSync(join(repo, "src", file), "utf8");
   // Static and side-effect imports, re-exports, dynamic import() and require(), with or without spaces,
-  // in any quotes; a relative path reaches the adapter through any segments ending in mcp/.
+  // in any quotes; a relative path reaches an adapter through any segments ending in its directory.
+  const reaches = (dir: string) => new RegExp(String.raw`\b(?:from|import|require)\s*\(?\s*["'\`]\.{1,2}\/(?:[^"'\`\n]*\/)?${dir}\/`);
   const importsAdapter = (source: string) =>
-    /\b(?:from|import|require)\s*\(?\s*["'`](?:@modelcontextprotocol\/|zod(?:\/|["'`])|\.{1,2}\/(?:[^"'`\n]*\/)?mcp\/)/.test(source);
+    /\b(?:from|import|require)\s*\(?\s*["'`](?:@modelcontextprotocol\/|zod(?:\/|["'`]))/.test(source) || reaches("mcp").test(source);
+  const importsHook = (source: string) => reaches("hook").test(source);
 
   test("nothing outside src/mcp/ imports the MCP SDK, zod or the adapter", () => {
     const files = engineFiles();
     assert.ok(files.includes("index.ts") && files.includes("project.ts") && files.some((f) => f.startsWith("core/")));
-    assert.deepEqual(files.filter((file) => importsAdapter(readFileSync(join(repo, "src", file), "utf8"))), []);
+    assert.deepEqual(files.filter((file) => importsAdapter(read(file))), []);
+    const hook = sourceFiles().filter((file) => file.startsWith("hook/"));
+    assert.ok(hook.includes("hook/main.ts") && hook.includes("hook/claude.ts"));
+    assert.deepEqual(hook.filter((file) => importsAdapter(read(file))), []);
+  });
+
+  test("nothing outside src/hook/ imports the hook adapter", () => {
+    const files = sourceFiles().filter((file) => !file.startsWith("hook/"));
+    assert.ok(files.some((f) => f.startsWith("mcp/")));
+    assert.deepEqual(files.filter((file) => importsHook(read(file))), []);
   });
 
   test("the import check catches every form it is meant to", () => {
@@ -355,6 +368,12 @@ describe("dependency direction (ADR-0008)", () => {
     }
     for (const source of ['import { x } from "./core/graph.ts";', 'import { zodiac } from "./zodiac.ts";', 'const name = "zod";', 'const lib = "@modelcontextprotocol/server";', 'import("./zodiac.ts");', 'import { sign } from "zodiac";', 'import { x } from "./lang/mcpish/x.ts";', 'import { x } from "../notmcp/x.ts";', "const z = await import(`zodiac`);"]) {
       assert.equal(importsAdapter(source), false, source);
+    }
+    for (const source of ['import { record } from "./hook/claude.ts";', 'export * from "../hook/main.ts";', 'const h = await import("../../hook/claude.ts");']) {
+      assert.equal(importsHook(source), true, source);
+    }
+    for (const source of ['import { x } from "./hookish/x.ts";', 'import { x } from "../webhook/x.ts";', 'const dir = "./hook/";']) {
+      assert.equal(importsHook(source), false, source);
     }
   });
 });

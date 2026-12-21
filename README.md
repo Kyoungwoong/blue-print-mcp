@@ -2,7 +2,7 @@
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
-**상태:** Phase 3 진행 중. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`를 stdio 서버로 제공합니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
+**상태:** Phase 3 진행 중. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`를 stdio 서버로 제공하고, Claude Code hook으로 편집한 턴의 끝에 위반과 돌려 볼 테스트를 알려 줍니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
 
 ---
 
@@ -66,6 +66,41 @@ npm install && npm run build
 
 `analyze_change_impact`는 바뀐 파일 경로 목록(`git diff --name-only`의 출력 등)을 받아, 그 파일의 타입에 직접 의존하는 타입(위치 포함), 돌려 볼 테스트 타입, 더 멀리 닿는 타입(거리와 경유 타입)을 씁니다. 이 도구만 위 범위에 테스트 소스(경로에서 처음 나오는 `src/test/` 바로 뒤가 `java/`인 파일, `buildSrc` 제외)를 더해 분석하며, 테스트가 아닌 코드는 테스트 타입을 보지 않는 것으로 해석합니다. 영향은 타입 단위라서 타입의 어느 부분이 바뀌었든 의존하는 타입을 모두 씁니다([ADR-0013](docs/adr/0013-change-impact-tool.md)).
 
+### 에이전트 hook (Claude Code)
+
+에이전트가 도구를 부르지 않아도, Java 파일을 편집한 턴의 끝에 결과를 받게 하는 hook입니다([ADR-0014](docs/adr/0014-agent-hook-integration.md)). 편집할 때마다(PostToolUse)는 `.java` 경로만 기록하고, 턴이 끝날 때(Stop) 지난 보고 뒤에 편집한 파일 전부로 한 번 분석합니다. 알릴 것이 있으면 에이전트가 한 번 더 이어 일하며 다음을 4,000자 안에서 받습니다.
+
+- 바뀐 타입에서 출발하는 규칙 위반
+- 돌려 볼 테스트
+- 바뀐 타입마다의 직접 의존 수
+
+위반, 테스트, 직접 의존이 모두 없으면 아무것도 하지 않습니다. 분석이 실패하거나 시간을 넘겨도 에이전트를 막지 않습니다.
+
+빌드한 뒤 `.claude/settings.json`(또는 `~/.claude/settings.json`)에 추가합니다. `command`와 `args`로 쓰면 셸을 거치지 않아 Windows에서도 경로 인용 문제가 없습니다(`node`가 PATH에 있어야 합니다).
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{ "type": "command", "command": "node", "args": ["/path/to/blue-print-mcp/dist/hook/main.js", "record"], "timeout": 10 }]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "node", "args": ["/path/to/blue-print-mcp/dist/hook/main.js", "report"], "timeout": 60 }]
+      }
+    ]
+  }
+}
+```
+
+- 분석 루트는 Claude Code의 프로젝트 디렉터리(`CLAUDE_PROJECT_DIR`)입니다. MCP 서버를 하위 디렉터리에 등록했다면 `report` 뒤에 `"--root", "/path/to/java-project"`를 더해 같은 디렉터리를 줍니다. 루트 밖 파일은 버립니다.
+- 기록은 운영체제 임시 디렉터리의 `blue-print-hook/<세션>.txt`이고, 7일 지난 기록은 지웁니다.
+- Bash(sed, `git checkout`, 포매터 등)로 바뀐 파일은 기록되지 않습니다.
+- 기준선이 아직 없어서, 바뀐 타입에 원래 있던 위반도 함께 알립니다.
+
 ---
 
 ## 제공할 MCP Tool (계획)
@@ -99,7 +134,7 @@ npm install && npm run build
 - [x] **Phase 0**: 범위 결정, 저장소 구성, 규칙 파일 형식 설계
 - [x] **Phase 1**: MCP 없이 핵심 엔진 구현 (Java 파싱 → 의존성 그래프 → 순환 탐지)
 - [x] **Phase 2**: 최소 MCP 서버 (`get_dependency_graph`, `detect_architecture_violation`) + 도그푸딩
-- [ ] **Phase 3**: `analyze_change_impact`, 에이전트 hook 연동
+- [ ] **Phase 3**: `analyze_change_impact`, 에이전트 hook 연동 (둘 다 구현됨, hook 도그푸딩 남음)
 - [ ] **Phase 4**: 캐싱·증분 분석, 스냅샷, `compare_architecture`, `analyze_architecture`
 - [ ] **Phase 5**: `check_document_drift`
 

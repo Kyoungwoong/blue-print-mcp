@@ -1,0 +1,23 @@
+# Rules for the hook fixture (ADR-0014); every violation in the sources is planted on purpose.
+version: 1
+
+project:
+  basePackage: com.shop
+
+layers:
+  web:
+    packages: ["..web.."]
+  domain:
+    packages: ["..domain.."]
+
+rules:
+  - id: domain-pure
+    type: layers
+    allow:
+      web: [domain]
+      domain: []
+    reason: The domain knows nothing of the web.
+
+  - id: no-type-cycles
+    type: no-cycles
+    level: class
