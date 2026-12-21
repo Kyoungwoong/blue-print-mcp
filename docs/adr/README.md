@@ -6,7 +6,7 @@
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | 설계 결정을 ADR로 기록한다 | Accepted |
 | [0002](0002-java-target-typescript-implementation.md) | 분석 대상은 Java, 구현 언어는 TypeScript | Accepted |
-| [0003](0003-rule-file-format.md) | 아키텍처 규칙 파일 형식 (`blueprint.yml`) | Accepted |
+| [0003](0003-rule-file-format.md) | 아키텍처 규칙 파일 형식 (`blueprint.yml`) | Accepted (일부 [0012](0012-default-source-roots.md)로 대체) |
 | [0004](0004-java-parser-web-tree-sitter.md) | Java 파서로 web-tree-sitter(WASM)를 쓴다 | Accepted |
 | [0005](0005-verification-with-real-projects.md) | 합성 fixture로 테스트하고, 로컬 실제 프로젝트로 벤치마크한다 | Accepted |
 | [0006](0006-dependency-graph-model.md) | 의존성 그래프는 최상위 타입 단위 노드와 집계된 간선으로 표현한다 | Accepted |
@@ -15,6 +15,7 @@
 | [0009](0009-rule-engine.md) | 규칙 엔진은 `blueprint.yml`을 위치가 붙은 오류로 검증하고, 타입 선언의 표지를 그래프에 더한다 | Accepted |
 | [0010](0010-detect-violation-tool.md) | `detect_architecture_violation`은 규칙별로 묶은 위반을 내고, 규칙 파일의 분석 범위를 두 도구에 함께 적용한다 | Accepted (일부 [0011](0011-output-revisions-from-dogfooding.md)로 대체) |
 | [0011](0011-output-revisions-from-dogfooding.md) | 도그푸딩 결과로 출력을 고친다: 예산 상한을 낮추고, 들어오는 의존 보기를 더하고, 위반 출력의 진단 요약을 줄인다 | Accepted |
+| [0012](0012-default-source-roots.md) | 기본 분석 범위를 모든 깊이의 `src/main/java`로 넓히고, 테스트 디렉터리와 `buildSrc`를 기본으로 뺀다 | Accepted |
 
 ## 작성 예정
 
