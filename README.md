@@ -62,6 +62,8 @@ npm install && npm run build
 
 도구는 그 디렉터리만 읽고, 경로를 매개변수로 받지 않습니다 ([ADR-0008](docs/adr/0008-mcp-server-adapter.md)).
 
+그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`(기본 `src/main/java`)와 `exclude` 범위의 `.java`만 분석합니다.** 멀티 모듈 프로젝트처럼 소스가 모듈 디렉터리 아래에 있으면 `sourceRoots: ["*/src/main/java"]`처럼 적습니다. 범위가 맞지 않으면 오류가 맞는 값을 제안합니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
+
 ---
 
 ## 제공할 MCP Tool (계획)

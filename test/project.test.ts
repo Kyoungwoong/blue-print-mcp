@@ -24,28 +24,39 @@ describe("scope of a blueprint (ADR-0010)", () => {
 
   test("no file in scope is a problem that says where the sources are", () => {
     assert.deepEqual(scopeFiles(["a/src/main/java/x/A.java", "b/src/main/java/y/B.java"], project(["src/main/java"])), {
-      problem: {
-        path: "project.sourceRoots",
-        message: 'no .java file is under ["src/main/java"]. Sources are in a/src/main/java, b/src/main/java: try sourceRoots: ["*/src/main/java"].',
-      },
+      problems: [{ path: "project.sourceRoots", message: 'no .java file is under ["src/main/java"]. Sources are in a/src/main/java, b/src/main/java: try sourceRoots: ["*/src/main/java"].' }],
     });
     assert.deepEqual(scopeFiles(["a/src/main/java/x/A.java", "a/b/src/main/java/y/B.java"], project(["src/main/java"])), {
-      problem: {
-        path: "project.sourceRoots",
-        message: 'no .java file is under ["src/main/java"]. Sources are in a/b/src/main/java, a/src/main/java: try sourceRoots: ["a/b/src/main/java","a/src/main/java"].',
-      },
+      problems: [{ path: "project.sourceRoots", message: 'no .java file is under ["src/main/java"]. Sources are in a/b/src/main/java, a/src/main/java: try sourceRoots: ["a/b/src/main/java","a/src/main/java"].' }],
     });
     assert.deepEqual(scopeFiles(["com/x/A.java", "lib/y/B.java"], project(["src/main/java"])), {
-      problem: {
-        path: "project.sourceRoots",
-        message: 'no .java file is under ["src/main/java"]. The .java files are under com, lib; set sourceRoots to the directories where packages start ("." for the project root).',
-      },
+      problems: [{ path: "project.sourceRoots", message: 'no .java file is under ["src/main/java"]. The .java files are under com, lib; set sourceRoots to the directories where packages start ("." for the project root).' }],
     });
     assert.deepEqual(scopeFiles(["src/main/java/gen/A.java"], project(["src/main/java"], ["**/gen/**"])), {
-      problem: { path: "project.exclude", message: 'excludes every .java file under sourceRoots ["src/main/java"]. Narrow the exclude globs.' },
+      problems: [{ path: "project.exclude", message: 'excludes every .java file under sourceRoots ["src/main/java"]. Narrow the exclude globs.' }],
     });
     // No .java file at all is not a scope problem: there is simply nothing to analyze.
     assert.deepEqual(scopeFiles([], project(["src/main/java"])), { files: [] });
+  });
+
+  test("each source root must name a directory with sources, or a mistyped one drops a module unnoticed", () => {
+    const paths = ["app/src/main/java/a/A.java", "lib/src/main/java/b/B.java", "tool/x/C.java"];
+    assert.deepEqual(scopeFiles(paths, project(["app/src/main/java", "lbi/src/main/java", "nope"])), {
+      problems: [
+        {
+          path: "project.sourceRoots[1]",
+          message: '"lbi/src/main/java" matches no directory with .java files, so nothing under it is analyzed. Sources outside the scope are in lib/src/main/java.',
+        },
+        {
+          path: "project.sourceRoots[2]",
+          message: '"nope" matches no directory with .java files, so nothing under it is analyzed. Sources outside the scope are in lib/src/main/java.',
+        },
+      ],
+    });
+    // With every module covered, there is nothing to suggest.
+    assert.deepEqual(scopeFiles(paths, project(["*/src/main/java", "gone/src/main/java"])), {
+      problems: [{ path: "project.sourceRoots[1]", message: '"gone/src/main/java" matches no directory with .java files, so nothing under it is analyzed. Fix it or remove it.' }],
+    });
   });
 });
 
@@ -95,6 +106,17 @@ describe("analyzeProject (ADR-0010)", () => {
     assert.equal(result.blueprint?.ok, false);
     assert.deepEqual(result.blueprint?.ok === false && result.blueprint.problems.map((p) => p.path), ["project.sourceRoots"]);
     assert.deepEqual(sourceTypes(result.graph.nodes), ["a.A"]);
+  });
+
+  test("a mistyped source root is a problem, not a module silently missing from the analysis", async () => {
+    const root = write(join(temp, "typo"), {
+      "blueprint.yml": "version: 1\nproject:\n  sourceRoots: [app/src/main/java, lbi/src/main/java]\nlayers:\n  a: { packages: ['app..'] }\n",
+      "app/src/main/java/app/App.java": "package app; import lib.Util; class App { Util u; }",
+      "lib/src/main/java/lib/Util.java": "package lib; public class Util {}",
+    });
+    const result = await analyzeProject(root);
+    assert.deepEqual(result.blueprint?.ok === false && result.blueprint.problems.map((p) => p.path), ["project.sourceRoots[1]"]);
+    assert.deepEqual(sourceTypes(result.graph.nodes), ["app.App", "lib.Util"]);
   });
 
   test("a directory named blueprint.yml is no blueprint", async () => {

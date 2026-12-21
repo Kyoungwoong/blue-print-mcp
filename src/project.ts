@@ -98,7 +98,7 @@ export async function analyzeProject(root: string, options: CollectOptions = {})
   let selected = paths;
   if (blueprint.ok) {
     const scope = scopeFiles(paths, blueprint.blueprint.project);
-    if ("problem" in scope) blueprint = { ok: false, problems: [scope.problem] };
+    if ("problems" in scope) blueprint = { ok: false, problems: scope.problems };
     else selected = scope.files;
   }
   return { graph: await analyzeJavaSources(readSources(root, selected)), blueprint };

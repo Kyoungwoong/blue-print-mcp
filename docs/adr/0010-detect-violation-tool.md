@@ -132,7 +132,9 @@ Architecture check: 6 violations (4 errors, 2 warnings) from 5 rules on 10 sourc
   - 파일은 경로의 어떤 상위 디렉터리가 `sourceRoots` glob에 맞을 때 범위 안이다. `exclude` glob에 맞는 파일은 뺀다.
   - 빌드 출력·도구 디렉터리를 건너뛰는 기존 규칙은 그대로다.
 - 범위 안 파일이 하나도 없으면 설정 오류다. 다른 위치에 `src/main/java`가 있으면 그 위치를 덮는 glob을 함께 제안한다.
+- 범위 안 파일이 있어도, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목은 항목마다 설정 오류다(`project.sourceRoots[i]`, ADR-0009). 경로 오타로 모듈 하나가 분석에서 조용히 빠지면 "위반 0개"가 잘못된 안심을 주기 때문이다. 범위 밖에 `src/main/java`가 남아 있으면 그 위치를 함께 쓴다.
 - 파일이 틀리면 `detect_architecture_violation`은 오류로 답한다. `get_dependency_graph`는 루트 전체를 분석하고 첫 줄에 `blueprint.yml has N problems, so its project scope is not applied.`를 쓴다.
+  - 여기서 "틀림"은 범위를 정하기 전에 알 수 있는 문제다: 파일 문법·스키마 오류와 범위 자체의 문제. 레이어·모듈 selector 겹침은 범위 안 그래프를 만든 뒤에야 드러나므로, 범위는 적용된 채 `detect_architecture_violation`만 `invalid-blueprint`로 답한다. 그래프는 범위가 올바르니 그대로 쓸 수 있다.
 - 파일이 없으면 지금처럼 루트 전체다.
 - 서버가 읽는 파일은 `.java`와 루트의 `blueprint.yml`뿐이다.
 
