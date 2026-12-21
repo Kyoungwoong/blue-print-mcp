@@ -48,10 +48,16 @@ export function violationsOfChangedTypes(violations: readonly Violation[], chang
 const cost = (lines: readonly string[]) => lines.reduce((n, l) => n + l.length + 1, 0);
 const line = (text: string) => clip(text, LINE);
 
+interface Unit {
+  /** Written whole or not at all: an item with the heads it opens. */
+  lines: string[];
+  /** How many of the block's things (violations, test types, types) this unit starts: 0 for a cycle's later edges. */
+  starts: number;
+}
+
 interface Block {
   title: string;
-  /** Each unit is written whole or not at all: an item with the heads it opens. */
-  units: string[][];
+  units: Unit[];
   /** Singular and plural, for the omission line. */
   noun: [string, string];
 }
@@ -89,15 +95,18 @@ export function renderHookReport(input: HookReportInput): string | undefined {
   const blocks: Block[] = [];
   if (checked && violations.length > 0) {
     const errors = violations.filter((v) => v.severity === "error").length;
-    const units: string[][] = [];
-    for (const { group } of ruleGroups(checked.graph, checked.report, violations)) {
+    const units: Unit[] = [];
+    const cycleRules = new Set(violations.filter((v) => v.kind === "cycle").map((v) => v.rule));
+    for (const { group, rule } of ruleGroups(checked.graph, checked.report, violations)) {
+      // A cycle rule has one section per cycle, its items the cycle's edges; other rules one item per violation.
+      const cycles = cycleRules.has(rule);
       group.sections.forEach((section, s) =>
         section.items.forEach((item, i) => {
-          const unit: string[] = [];
-          if (s === 0 && i === 0) unit.push(line(`## ${group.head}`));
-          if (i === 0) unit.push(line(`### ${section.head}`));
-          unit.push(renderItem(item, LINE));
-          units.push(unit);
+          const lines: string[] = [];
+          if (s === 0 && i === 0) lines.push(line(`## ${group.head}`));
+          if (i === 0) lines.push(line(`### ${section.head}`));
+          lines.push(renderItem(item, LINE));
+          units.push({ lines, starts: cycles && i > 0 ? 0 : 1 });
         }),
       );
     }
@@ -120,17 +129,20 @@ export function renderHookReport(input: HookReportInput): string | undefined {
           LINE,
         ),
       ]),
-    ];
+    ].map((lines) => ({ lines, starts: 1 }));
     blocks.push({ title: line(`Tests to run: ${plural(testCount, "test type")}. Run them, or list them for the user.`), units, noun: ["test type", "test types"] });
   }
   const direct = impact.direct;
   if (direct.length > 0) {
-    const units = direct.map((d) => [
-      line(
-        `- ${d.changed}: ${d.edges.length === 0 ? "no non-test type depends on it" : plural(d.edges.length, "direct dependent")}` +
-          (d.tests > 0 ? ` (and ${plural(d.tests, "test type")})` : ""),
-      ),
-    ]);
+    const units = direct.map((d) => ({
+      lines: [
+        line(
+          `- ${d.changed}: ${d.edges.length === 0 ? "no non-test type depends on it" : plural(d.edges.length, "direct dependent")}` +
+            (d.tests > 0 ? ` (and ${plural(d.tests, "test type")})` : ""),
+        ),
+      ],
+      starts: 1,
+    }));
     blocks.push({ title: "Direct dependents of the changed types:", units, noun: ["type", "types"] });
   }
   const hint = "For the dependents and the indirect impact, give these files to analyze_change_impact if the blue-print MCP server is available.";
@@ -149,14 +161,19 @@ export function renderHookReport(input: HookReportInput): string | undefined {
     out.push("", block.title);
     let shown = 0;
     for (const unit of block.units) {
-      const c = cost(unit);
+      const c = cost(unit.lines);
       if (c > left) break;
-      out.push(...unit);
+      out.push(...unit.lines);
       left -= c;
       shown++;
     }
-    const rest = block.units.length - shown;
-    if (rest > 0) out.push(`… and ${plural(rest, `more ${block.noun[0]}`, `more ${block.noun[1]}`)}`);
+    if (shown < block.units.length) {
+      // Things not started; a cycle cut after its first edge is one of those shown, so it is said apart.
+      const rest = block.units.slice(shown).reduce((n, u) => n + u.starts, 0);
+      const cutCycle = block.units[shown]!.starts === 0 ? "the cycle above is cut" : "";
+      const more = rest > 0 ? `… and ${plural(rest, `more ${block.noun[0]}`, `more ${block.noun[1]}`)}` : "";
+      out.push(more && cutCycle ? `${more}; ${cutCycle}` : more || `… ${cutCycle}`);
+    }
   }
   out.push(hint);
   return out.join("\n");

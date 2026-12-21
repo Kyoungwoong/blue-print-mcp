@@ -65,7 +65,14 @@ export async function report(
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
-  const files = readFileSync(taken, "utf8").split("\n").filter((l) => l !== "");
+  let files: string[];
+  try {
+    files = readFileSync(taken, "utf8").split("\n").filter((l) => l !== "");
+  } catch (error) {
+    // Removed meanwhile by another session's clean-up: as if there were no record.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
   rmSync(taken, { force: true });
   const reportText = await analyze(root, files);
   return reportText === undefined ? undefined : JSON.stringify({ decision: "block", reason: reportText });

@@ -6,7 +6,6 @@
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { reportChanges } from "../change-report.ts";
 import { analysisRoot, record, report } from "./claude.ts";
 
 const LINE_LIMIT = 300;
@@ -21,11 +20,14 @@ async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const at = rest.indexOf("--root");
   const rootArg = at >= 0 ? rest[at + 1] : undefined;
+  if (at >= 0 && (rootArg === undefined || rootArg === "")) throw new Error("--root needs a directory");
   const dir = join(tmpdir(), "blue-print-hook");
   if (command === "record") {
     record(readInput(), dir);
   } else if (command === "report") {
     const input = readInput();
+    // The engine (parser, grammar) is loaded only to report: recording runs on every edit.
+    const { reportChanges } = await import("../change-report.ts");
     const output = await report(input, dir, analysisRoot(input, rootArg, process.env), reportChanges);
     if (output !== undefined) process.stdout.write(output);
   } else {

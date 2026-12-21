@@ -157,7 +157,11 @@ describe("report layout (ADR-0014)", () => {
     assert.ok(text.length <= HOOK_BUDGET, `${text.length}`);
     const lines = text.split("\n");
     assert.ok(lines.every((l) => l.length <= 300));
-    assert.ok(lines.some((l) => /^… and \d+ more violations$/.test(l)));
+    const cut = lines.find((l) => /^… and \d+ more violations$/.test(l));
+    assert.ok(cut);
+    // Each layer violation is one item line: shown plus omitted is all 400.
+    const block = lines.slice(lines.findIndex((l) => l.startsWith("Architecture violations")), lines.indexOf(cut));
+    assert.equal(block.filter((l) => l.startsWith("- ")).length + Number(/\d+/.exec(cut)![0]), 400);
     assert.ok(lines.some((l) => /^… and \d+ more test types$/.test(l)));
     assert.equal(lines.at(-1), "For the dependents and the indirect impact, give these files to analyze_change_impact if the blue-print MCP server is available.");
     // A rule head is written only with its first item: no head is the last line of its block.
@@ -175,6 +179,40 @@ describe("report layout (ADR-0014)", () => {
     assert.ok(cut > 0);
     assert.ok(lines[cut - 1]!.startsWith("- "), lines[cut - 1]);
     assert.ok(text.length <= HOOK_BUDGET);
+  });
+
+  test("the omission line counts violations, not lines: a cut cycle is one violation, said once", () => {
+    // One class cycle through the changed type with 60 long edges: far more lines than fit.
+    const members = Array.from({ length: 60 }, (_, i) => (i === 0 ? "p.A" : `q.Member${String(i).padStart(2, "0")}${"y".repeat(120)}`));
+    const big: CycleViolation = {
+      ...cycle("class", members, ["p", "q"]),
+      edges: members.map((from, i) => ({ from, to: members[(i + 1) % members.length]!, typeEdges: 1, count: 1, locations: [{ file: `${from}.java`, line: 1 }] })),
+    };
+    const layered = Array.from({ length: 3 }, (_, i) => layerViolation("p.A", `q.Layer${i}`, "zz-layers"));
+    const report: RuleReport = {
+      violations: [big, ...layered],
+      rules: [
+        { id: "cycles", type: "no-cycles", severity: "error" },
+        { id: "zz-layers", type: "layers", severity: "error" },
+      ],
+      scope: { inScope: 1, outOfScope: 0 },
+      coverage: {},
+      suppressed: 0,
+      staleIgnores: [],
+    };
+    const text = renderHookReport({ impact: impact(0, 1), rules: { ok: true, graph, report } });
+    assert.ok(text);
+    assert.ok(text.includes("4 violations (4 errors, 0 warnings)"));
+    // The cycle (60 edges) is ranked first and is cut; the three layer violations after it never start.
+    assert.ok(text.split("\n").includes("… and 3 more violations; the cycle above is cut"), text);
+    assert.ok(text.length <= HOOK_BUDGET);
+  });
+
+  test("blueprint.yml with problems and long lines: still within the budget", () => {
+    const text = renderHookReport({ impact: impact(500, 3), rules: { ok: false, problems: 99 } });
+    assert.ok(text);
+    assert.ok(text.length <= HOOK_BUDGET, `${text.length}`);
+    assert.equal(text.split("\n")[1], "blueprint.yml has 99 problems, so no rule was checked; detect_architecture_violation shows them.");
   });
 
   test("blueprint.yml with problems: one line, no violations block", () => {
@@ -269,6 +307,9 @@ describe("Claude Code adapter (ADR-0014)", () => {
     assert.equal(bad.status, 0);
     assert.equal(bad.stdout, "");
     assert.match(bad.stderr, /^blue-print-hook: .+\n$/);
+    const noRoot = run(["report", "--root"], "{}");
+    assert.deepEqual([noRoot.status, noRoot.stdout], [0, ""]);
+    assert.match(noRoot.stderr, /^blue-print-hook: --root needs a directory\n$/);
     const unknown = run(["nope"], "{}");
     assert.equal(unknown.status, 0);
     assert.match(unknown.stderr, /^blue-print-hook: unknown command "nope"/);
