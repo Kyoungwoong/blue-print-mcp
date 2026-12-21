@@ -26,9 +26,10 @@ async function main() {
     record(readInput(), dir);
   } else if (command === "report") {
     const input = readInput();
-    // The engine (parser, grammar) is loaded only to report: recording runs on every edit.
-    const { reportChanges } = await import("../change-report.ts");
-    const output = await report(input, dir, analysisRoot(input, rootArg, process.env), reportChanges);
+    // The engine (parser, grammar) is loaded only when there is something to analyze: not to
+    // record (every edit), and not on a continuation or with no record (dogfooding: 0.3-0.5 s each).
+    const analyze = async (root: string, files: readonly string[]) => (await import("../change-report.ts")).reportChanges(root, files);
+    const output = await report(input, dir, analysisRoot(input, rootArg, process.env), analyze);
     if (output !== undefined) process.stdout.write(output);
   } else {
     throw new Error(`unknown command ${JSON.stringify(command ?? "")}; use record or report [--root DIR]`);
