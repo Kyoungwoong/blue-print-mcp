@@ -104,12 +104,31 @@ const MINIMAL = yaml(
   "      never the other way.",
 );
 
+describe("default project scope (ADR-0012)", () => {
+  const projectOf = (project: string) => {
+    const r = parseBlueprint(`version: 1\n${project}\nlayers:\n  a: { packages: ["a.."] }\n`);
+    assert.ok(r.ok, problems(r).join("\n"));
+    return r.blueprint.project;
+  };
+
+  test("the two defaults come together: the default exclude only when neither key is written", () => {
+    const defaults = { sourceRoots: ["**/src/main/java"], exclude: ["**/src/test/**", "buildSrc/**"], excludeIsDefault: true };
+    assert.deepEqual(projectOf("project: { basePackage: com.x }"), { ...defaults, basePackage: "com.x" });
+    // Written roots are the user's: a default exclude would drop src/test/java without a word.
+    assert.deepEqual(projectOf("project: { sourceRoots: [src/main/java, src/test/java] }"), { sourceRoots: ["src/main/java", "src/test/java"], exclude: [] });
+    // A written exclude replaces the default one; an empty list turns it off.
+    assert.deepEqual(projectOf("project: { exclude: ['**/gen/**'] }"), { sourceRoots: ["**/src/main/java"], exclude: ["**/gen/**"] });
+    assert.deepEqual(projectOf("project: { exclude: [] }"), { sourceRoots: ["**/src/main/java"], exclude: [] });
+  });
+});
+
 describe("blueprint.yml loading (ADR-0009)", () => {
   test("a valid file with defaults filled in", () => {
     const r = parseBlueprint(MINIMAL);
     assert.ok(r.ok, problems(r).join("\n"));
     const b = r.blueprint;
-    assert.deepEqual(b.project, { sourceRoots: ["src/main/java"], exclude: [] });
+    // ADR-0012: every depth of src/main/java, without test sources and Gradle build logic.
+    assert.deepEqual(b.project, { sourceRoots: ["**/src/main/java"], exclude: ["**/src/test/**", "buildSrc/**"], excludeIsDefault: true });
     assert.equal(b.unassigned, "warning");
     assert.deepEqual(b.layers, [
       { name: "web", selector: { packages: ["..web.."], annotations: ["RestController"], classNames: [] }, line: 3 },
