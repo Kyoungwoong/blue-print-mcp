@@ -13,7 +13,7 @@
 | [0007](0007-llm-facing-output.md) | 도구 출력은 요약 우선의 텍스트로, 문자 예산 안에서 좁혀 보기로 나눈다 | Accepted |
 | [0008](0008-mcp-server-adapter.md) | MCP 서버는 v2 SDK의 stdio 어댑터로, 분석 루트는 서버 시작 때 정한다 | Accepted |
 | [0009](0009-rule-engine.md) | 규칙 엔진은 `blueprint.yml`을 위치가 붙은 오류로 검증하고, 타입 선언의 표지를 그래프에 더한다 | Accepted |
-| [0010](0010-detect-violation-tool.md) | `detect_architecture_violation`은 규칙별로 묶은 위반을 내고, 규칙 파일의 분석 범위를 두 도구에 함께 적용한다 | Proposed |
+| [0010](0010-detect-violation-tool.md) | `detect_architecture_violation`은 규칙별로 묶은 위반을 내고, 규칙 파일의 분석 범위를 두 도구에 함께 적용한다 | Accepted |
 
 ## 작성 예정
 
