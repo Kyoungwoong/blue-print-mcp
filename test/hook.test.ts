@@ -314,7 +314,8 @@ describe("Claude Code adapter (ADR-0014)", () => {
 
   test("the command: record then report through stdin and stdout; a bad input exits 0 with one stderr line", () => {
     const temp = fresh();
-    const env = { ...process.env, TMP: temp, TEMP: temp, TMPDIR: temp };
+    // BLUEPRINT_CACHE=off: the report analyzes a fixture in place, which must stay free of caches (ADR-0017).
+    const env = { ...process.env, TMP: temp, TEMP: temp, TMPDIR: temp, BLUEPRINT_CACHE: "off" };
     const run = (args: string[], input: string) => spawnSync(process.execPath, [join(repo, "src", "hook", "main.ts"), ...args], { input, env, encoding: "utf8", timeout: 120_000 });
     const rec = run(["record"], JSON.stringify({ session_id: "e2e", cwd: fixture, tool_input: { file_path: `${MAIN}/domain/Order.java` } }));
     assert.deepEqual([rec.status, rec.stdout, rec.stderr], [0, "", ""]);

@@ -7,11 +7,26 @@ import { extractFacts, type JavaFileFacts } from "./extract.ts";
 // src/lang/java/ and dist/lang/java/ are both three levels below the package root.
 const GRAMMAR = new URL("../../../grammars/tree-sitter-java.wasm", import.meta.url);
 
+/** This module's own file: part of the analysis cache's fingerprint (ADR-0017). */
+export const PARSER_MODULE = import.meta.url;
+
+let grammar: Uint8Array | undefined;
+
+/**
+ * The grammar's bytes, read once per process. The analysis cache hashes the very buffer the
+ * parser loads (ADR-0017), so a grammar replaced while a server runs cannot get a new fingerprint
+ * on facts the old grammar produced.
+ */
+export function grammarBytes(): Uint8Array {
+  grammar ??= readFileSync(GRAMMAR);
+  return grammar;
+}
+
 let language: Promise<Language> | undefined;
 
 function loadLanguage(): Promise<Language> {
   language ??= Parser.init()
-    .then(() => Language.load(readFileSync(GRAMMAR)))
+    .then(() => Language.load(grammarBytes()))
     .catch((error: unknown) => {
       language = undefined; // let the next call try again instead of caching the failure
       throw error;

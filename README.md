@@ -118,6 +118,17 @@ node /path/to/blue-print-mcp/dist/cli/main.js baseline --root /path/to/java-proj
 - Bash(sed, `git checkout`, 포매터 등)로 바뀐 파일은 기록되지 않습니다.
 - 기준선(`blueprint-baseline.json`)이 있으면 바뀐 타입의 새 위반만 알립니다. 없으면 바뀐 타입에 원래 있던 위반도 함께 알립니다.
 
+### 분석 캐시
+
+MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 루트의 `.blueprint/cache/java-facts.json`에 내용 해시로 저장해 두고, 내용이 바뀌지 않은 파일은 다시 파싱하지 않습니다([ADR-0017](docs/adr/0017-analysis-cache.md)).
+
+- 결과는 캐시 없이 분석한 것과 같습니다. 캐시는 파싱만 건너뜁니다.
+- `.blueprint/cache/`는 스스로를 git에서 빼는 `.gitignore`를 함께 만들므로, 프로젝트의 `.gitignore`를 고칠 필요가 없습니다.
+- 문법, 파서 런타임, 파서·추출 코드가 바뀌면 캐시 전체를 버리고 다시 채웁니다. 7일 넘게 쓰이지 않은 항목은 지웁니다.
+- 쓸 수 없는 디렉터리(읽기 전용 체크아웃 등)에서는 캐시 없이 동작합니다. MCP 서버만 첫 실패를 stderr에 한 줄 남깁니다.
+- 끄려면 환경 변수 `BLUEPRINT_CACHE=off`를 줍니다. 그래도 한 번의 실행 안에서는 같은 파일을 두 번 파싱하지 않고, MCP 서버는 파싱 결과를 메모리에 둡니다.
+- MCP 도구는 이 캐시를 쓰지만 `readOnlyHint: true`를 유지합니다. 소스, 규칙, 기준선처럼 사용자가 관리하는 파일은 바꾸지 않기 때문입니다.
+
 ---
 
 ## 제공할 MCP Tool (계획)
@@ -152,7 +163,7 @@ node /path/to/blue-print-mcp/dist/cli/main.js baseline --root /path/to/java-proj
 - [x] **Phase 1**: MCP 없이 핵심 엔진 구현 (Java 파싱 → 의존성 그래프 → 순환 탐지)
 - [x] **Phase 2**: 최소 MCP 서버 (`get_dependency_graph`, `detect_architecture_violation`) + 도그푸딩
 - [x] **Phase 3**: `analyze_change_impact`, 에이전트 hook 연동 + 도그푸딩
-- [ ] **Phase 4** ([ADR-0015](docs/adr/0015-phase4-scope.md)): 기준선(기존 위반 동결, [ADR-0016](docs/adr/0016-violation-baseline.md) 구현됨) → 분석 캐시(파일별 파싱 결과 재사용) → 스냅샷과 `compare_architecture` → `analyze_architecture`
+- [ ] **Phase 4** ([ADR-0015](docs/adr/0015-phase4-scope.md)): 기준선(기존 위반 동결, [ADR-0016](docs/adr/0016-violation-baseline.md) 구현됨) → 분석 캐시(파일별 파싱 결과 재사용, [ADR-0017](docs/adr/0017-analysis-cache.md) 구현됨) → 스냅샷과 `compare_architecture` → `analyze_architecture`
 - [ ] **Phase 5**: `check_document_drift`
 
 ## 기술 스택

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { BASELINE_FILE, entriesOf, entryKey, serializeBaseline } from "../core/rules/baseline.ts";
 import { incompleteness } from "../core/output/common.ts";
 import { checkRules } from "../core/rules/engine.ts";
-import { analyzeProject, BLUEPRINT_FILE, type CollectOptions, readBaseline } from "../project.ts";
+import { type AnalysisOptions, analyzeProject, BLUEPRINT_FILE, readBaseline } from "../project.ts";
 
 export interface CommandResult {
   /** 0 when the file was written. */
@@ -18,7 +18,7 @@ export interface CommandResult {
 const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 /** Writes the root's blueprint-baseline.json from its violations now, unless blueprint.yml is missing or has problems. */
-export async function writeBaseline(root: string, options: CollectOptions = {}): Promise<CommandResult> {
+export async function writeBaseline(root: string, options: AnalysisOptions = {}): Promise<CommandResult> {
   const project = await analyzeProject(root, options);
   if (!project.blueprint) {
     return { code: 1, lines: [`No ${BLUEPRINT_FILE} in ${root}: there are no rules, so nothing was written.`] };

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {
+  type AnalysisCache,
   analyzeImpactProject,
   analyzeProject,
   changedFilesError,
@@ -32,6 +33,11 @@ const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.ur
 export interface ServerOptions {
   /** The one directory every tool analyzes, fixed when the server starts. */
   root: string;
+  /**
+   * The facts every call shares, saved after each analysis (ADR-0017 7a). The entry point opens it;
+   * without one, every call parses every file and nothing is written.
+   */
+  cache?: AnalysisCache;
   /** Replaces the project analysis: blueprint.yml and the Java sources in its scope (tests). */
   analyze?: (root: string) => Promise<ProjectAnalysis>;
   /** Replaces the change impact analysis: the project with its test sources, and the changed files (tests). */
@@ -139,8 +145,10 @@ const toResult = (output: OutputResult) => ({
 });
 
 export function createServer(options: ServerOptions): McpServer {
-  const analyze = options.analyze ?? analyzeProject;
-  const analyzeImpact = options.analyzeImpact ?? analyzeImpactProject;
+  const cache = options.cache;
+  const store = cache ? { store: cache } : {};
+  const analyze = options.analyze ?? ((root: string) => analyzeProject(root, store));
+  const analyzeImpact = options.analyzeImpact ?? ((root: string, files: readonly string[]) => analyzeImpactProject(root, files, store));
   const log = options.log ?? ((message: string) => process.stderr.write(`${message}\n`));
   const server = new McpServer({ name: pkg.name, version: pkg.version });
 
@@ -157,6 +165,8 @@ export function createServer(options: ServerOptions): McpServer {
           next: "Check that the server's project directory exists and is readable, then call again.",
         }),
       );
+    } finally {
+      cache?.save(); // never throws: a cache that cannot be written only costs the next call time
     }
   };
   const failed = <T extends object>(loaded: T | ReturnType<typeof toResult>): loaded is ReturnType<typeof toResult> => "content" in loaded;

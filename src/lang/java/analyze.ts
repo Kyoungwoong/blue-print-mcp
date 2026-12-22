@@ -20,6 +20,9 @@
 // Test sources (ADR-0013): code that is not a test resolves names as if the test types did not
 // exist, as a build compiles main code without them; test code sees every type. Files that are not
 // tests are taken first, so a type declared in both keeps its main declaration.
+// Facts may come from a store (ADR-0017): files with equal contents then share one facts object,
+// and a server hands the same objects to every call. So facts are read, never changed, and what
+// belongs to one file is kept by its position in the list, never by its facts object.
 import {
   GraphBuilder,
   type DependencyGraph,
@@ -29,8 +32,9 @@ import {
   type ReferenceStats,
 } from "../../core/graph.ts";
 import type { JavaFileFacts, JavaImport, JavaMemberType, JavaSupertype, JavaTopLevelType } from "./extract.ts";
+import { contentHash, type FactsStore } from "./facts-store.ts";
 import { JAVA_LANG_TYPES } from "./java-lang.ts";
-import { createJavaParser } from "./parser.ts";
+import { createJavaParser, type JavaParser } from "./parser.ts";
 
 export interface SourceFile {
   /** Path relative to the analysis root, "/"-separated. Used in nodes and diagnostics. */
@@ -262,24 +266,47 @@ class Diagnostics {
   }
 }
 
-export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<DependencyGraph> {
+export interface JavaAnalysisOptions {
+  /** Facts already extracted, by content hash (ADR-0017). Files it lacks are parsed and put in it. Without one, every file is parsed. */
+  store?: FactsStore;
+}
+
+/** One analyzed file. Its owned declarations and its scope are its own, even when its facts object is shared. */
+interface ParsedFile {
+  path: string;
+  facts: JavaFileFacts;
+  test: boolean;
+  /** The file's top-level declarations that won their id (pass 1). */
+  owned: JavaTopLevelType[];
+  scope?: FileScope;
+}
+
+export async function analyzeJavaSources(files: readonly SourceFile[], options: JavaAnalysisOptions = {}): Promise<DependencyGraph> {
   const diagnostics = new Diagnostics();
-  const parsed: { path: string; facts: JavaFileFacts; test: boolean }[] = [];
+  const parsed: ParsedFile[] = [];
   let filesWithSyntaxErrors = 0;
 
-  const parser = await createJavaParser();
+  // The parser (and the grammar's WASM) is loaded only when a file is not in the store.
+  let parser: JavaParser | undefined;
+  const store = options.store;
   try {
     // Files that are not tests first: a type declared in both keeps its main declaration.
     for (const file of [...files.filter((f) => !f.test), ...files.filter((f) => f.test)]) {
-      const facts = parser.parse(file.content);
-      parsed.push({ path: file.path, facts, test: file.test === true });
+      const hash = store ? contentHash(file.content) : undefined;
+      let facts = hash === undefined ? undefined : store!.get(hash);
+      if (!facts) {
+        parser ??= await createJavaParser();
+        facts = parser.parse(file.content);
+        if (hash !== undefined) store!.put(hash, facts);
+      }
+      parsed.push({ path: file.path, facts, test: file.test === true, owned: [] });
       if (facts.hasError) {
         filesWithSyntaxErrors++;
         diagnostics.add("syntax-error", file.path, facts.errorLine ?? 1, "File has syntax errors; dependencies were extracted from the parts that parsed.");
       }
     }
   } finally {
-    parser.delete();
+    parser?.delete();
   }
 
   // Pass 1: every top-level source type becomes a node.
@@ -287,10 +314,9 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
   const index: SourceIndex = { types: new Map(), packages: new Set() };
   // What files that are not tests see: their own types only (ADR-0013).
   const mainIndex: SourceIndex = { types: new Map(), packages: new Set() };
-  // The declarations that won their id. Keyed by declaration, not by name: a file may declare
-  // the same top-level name twice, and only the first of those owns the node.
-  const owned = new Set<JavaTopLevelType>();
-  for (const { path, facts, test } of parsed) {
+  // The declarations that won their id, per file. Kept by declaration, not by name: a file may
+  // declare the same top-level name twice, and only the first of those owns the node.
+  for (const { path, facts, test, owned } of parsed) {
     index.packages.add(facts.packageName);
     if (!test) mainIndex.packages.add(facts.packageName);
     for (const type of facts.types) {
@@ -302,7 +328,7 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
       }
       index.types.set(id, type.nestedTypes);
       if (!test) mainIndex.types.set(id, type.nestedTypes);
-      owned.add(type);
+      owned.push(type);
       builder.addNode({ id, name: type.name, namespace: facts.packageName, origin: "source", kind: type.kind, file: path, line: type.line });
     }
   }
@@ -315,14 +341,12 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
     }
     return scope;
   };
-  const scopes = new Map(parsed.map(({ facts, test }) => [facts, scopeOf(facts, test)]));
+  for (const file of parsed) file.scope = scopeOf(file.facts, file.test);
 
   // Pass 1.5: every member type declaration, so inherited member types can be followed.
   const inheritance = new Inheritance();
-  for (const { facts } of parsed) {
-    for (const type of facts.types) {
-      if (owned.has(type)) inheritance.add({ type, topId: qualify(facts.packageName, type.name), scope: scopes.get(facts)! });
-    }
+  for (const { facts, owned, scope } of parsed) {
+    for (const type of owned) inheritance.add({ type, topId: qualify(facts.packageName, type.name), scope: scope! });
   }
 
   // Pass 2: resolve imports and references into edges.
@@ -368,10 +392,9 @@ export async function analyzeJavaSources(files: readonly SourceFile[]): Promise<
     }
   };
 
-  for (const { path, facts } of parsed) {
-    const types = facts.types.filter((t) => owned.has(t));
+  for (const { path, facts, owned: types, scope: fileScope } of parsed) {
     if (types.length === 0) continue;
-    const scope = scopes.get(facts)!;
+    const scope = fileScope!;
 
     const addEdges = (targetId: string | null, from: string[], kind: EdgeKind, line: number) => {
       if (targetId) for (const f of from) builder.addEdge(f, targetId, kind, { file: path, line });

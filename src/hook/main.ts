@@ -28,7 +28,16 @@ async function main() {
     const input = readInput();
     // The engine (parser, grammar) is loaded only when there is something to analyze: not to
     // record (every edit), and not on a continuation or with no record (dogfooding: 0.3-0.5 s each).
-    const analyze = async (root: string, files: readonly string[]) => (await import("../change-report.ts")).reportChanges(root, files);
+    // The analysis cache (ADR-0017) is saved silently: a failure only costs the next report time.
+    const analyze = async (root: string, files: readonly string[]) => {
+      const [{ reportChanges }, { openAnalysisCache }] = await Promise.all([import("../change-report.ts"), import("../cache.ts")]);
+      const cache = openAnalysisCache(root);
+      try {
+        return await reportChanges(root, files, { store: cache });
+      } finally {
+        cache.save();
+      }
+    };
     const output = await report(input, dir, analysisRoot(input, rootArg, process.env), analyze);
     if (output !== undefined) process.stdout.write(output);
   } else {

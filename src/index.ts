@@ -16,7 +16,11 @@ export { findCycles, namespaceCycles, namespaceGraph, typeCycles } from "./core/
 export type { Cycle, NamespaceDependency, NamespaceGraph } from "./core/cycles.ts";
 export { stronglyConnectedComponents } from "./core/scc.ts";
 export { analyzeJavaSources } from "./lang/java/analyze.ts";
-export type { SourceFile } from "./lang/java/analyze.ts";
+export type { JavaAnalysisOptions, SourceFile } from "./lang/java/analyze.ts";
+export { contentHash, factsFingerprint, MemoryFactsStore } from "./lang/java/facts-store.ts";
+export type { FactsStore } from "./lang/java/facts-store.ts";
+export { CACHE_DIR, CACHE_ENV, CACHE_FILE, DiskAnalysisCache, diskCacheDisabled, openAnalysisCache } from "./cache.ts";
+export type { AnalysisCache, CacheOptions } from "./cache.ts";
 export { JAVA_LANG_BASELINE } from "./lang/java/java-lang.ts";
 export {
   analyzeImpactProject,
@@ -27,9 +31,10 @@ export {
   DEFAULT_BUILD_OUTPUT_DIRS,
   DEFAULT_EXCLUDED_DIRS,
   listJavaFiles,
+  loadProjectFiles,
   pathsInsideRoot,
 } from "./project.ts";
-export type { CollectOptions, ImpactAnalysis, ProjectAnalysis } from "./project.ts";
+export type { AnalysisOptions, CollectOptions, ImpactAnalysis, ProjectAnalysis, ProjectFiles } from "./project.ts";
 export { computeChangeImpact, UNMAPPED_ORDER } from "./core/impact.ts";
 export type { ChangedFile, ChangeImpact, DirectDependents, ImpactedType, UnmappedReason } from "./core/impact.ts";
 export { canonicalParams, decodeCursor, encodeCursor, MAX_PARAMS_BYTES } from "./core/output/cursor.ts";
