@@ -20,15 +20,10 @@ if (!isDirectory) {
   process.exit(1);
 }
 
-// One cache for the server's life (ADR-0017 7a). Only the first write failure is logged: a
-// read-only checkout would otherwise say the same thing on every call.
-let cacheFailed = false;
+// One cache for the server's life (ADR-0017 7a). After a failed write it stops writing, so this
+// line is said once, not on every call of a read-only checkout.
 const cache = openAnalysisCache(root, {
-  onWriteError: (error) => {
-    if (cacheFailed) return;
-    cacheFailed = true;
-    process.stderr.write(errorLine("the analysis cache could not be written; analyzing without it", error));
-  },
+  onWriteError: (error) => process.stderr.write(errorLine("the analysis cache could not be written; analyzing without it", error)),
 });
 
 serveStdio(() => createServer({ root, cache }), {
