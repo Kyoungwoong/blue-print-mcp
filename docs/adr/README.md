@@ -20,9 +20,9 @@
 | [0014](0014-agent-hook-integration.md) | 에이전트 hook은 편집한 Java 파일을 기록해 두고 턴 끝에 한 번 분석해, 바뀐 타입의 위반과 돌려 볼 테스트를 돌려준다 | Accepted |
 | [0015](0015-phase4-scope.md) | Phase 4는 기준선 → 분석 캐시 → 스냅샷 비교 순서로 하고, 증분 분석은 파일별 파싱 결과의 재사용으로 한정한다 | Accepted |
 | [0016](0016-violation-baseline.md) | 기준선은 규칙이 판정한 단위의 키(의존은 타입 쌍, 순환은 그 수준의 간선)로 기존 위반을 `blueprint-baseline.json`에 동결하고, 사람이 CLI로 만들며, 도구와 hook은 새 위반만 보여 준다 | Accepted |
+| [0017](0017-analysis-cache.md) | 분석 캐시는 파일별 추출 사실을 내용 해시로 `.blueprint/cache/`의 파일 하나에 담고, 문법과 추출기의 지문으로 무효화하며, 한 실행 안에서는 파일을 한 번만 읽고 파싱한다 | Proposed |
 
 ## 작성 예정
 
-- 분석 캐시: 파일별 파싱 결과 재사용 (Phase 4 2단계, ADR-0015)
 - 스냅샷과 `compare_architecture` (Phase 4 3단계, ADR-0015)
 - `analyze_architecture` (Phase 4 4단계, ADR-0015)
