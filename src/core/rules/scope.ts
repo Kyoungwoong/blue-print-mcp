@@ -15,6 +15,24 @@ const directoriesOf = (path: string): string[] => {
 
 const listFew = (items: string[]) => `${items.slice(0, MAX_SUGGESTIONS).join(", ")}${items.length > MAX_SUGGESTIONS ? ", …" : ""}`;
 
+const withoutExcluded = (paths: readonly string[], project: Blueprint["project"]) => {
+  const excluded = project.exclude.map(pathMatcher);
+  return paths.filter((p) => !excluded.some((m) => m(p)));
+};
+
+/**
+ * The files inside the scope, with no judgement of the scope itself: a sourceRoots entry that
+ * matches nothing picks nothing. For the base point of a comparison (ADR-0018), where the rules
+ * were written for the current code and a module the branch added did not exist yet.
+ */
+export function filterScope(paths: readonly string[], project: Blueprint["project"]): string[] {
+  const roots = project.sourceRoots.map(pathMatcher);
+  return withoutExcluded(
+    paths.filter((p) => directoriesOf(p).some((dir) => roots.some((m) => m(dir)))),
+    project,
+  );
+}
+
 /**
  * The files inside the scope: under a directory matching a sourceRoots glob and not matching an
  * exclude glob. No file in scope is a configuration problem, with a suggestion when one is found;
@@ -23,10 +41,9 @@ const listFew = (items: string[]) => `${items.slice(0, MAX_SUGGESTIONS).join(", 
  */
 export function scopeFiles(paths: readonly string[], project: Blueprint["project"]): { files: string[] } | { problems: ConfigProblem[] } {
   const roots = project.sourceRoots.map(pathMatcher);
-  const excluded = project.exclude.map(pathMatcher);
   const inScope = (dir: string) => roots.some((m) => m(dir));
   const underRoot = paths.filter((p) => directoriesOf(p).some(inScope));
-  const files = underRoot.filter((p) => !excluded.some((m) => m(p)));
+  const files = withoutExcluded(underRoot, project);
   if (paths.length === 0) return { files };
   const conventional = [...new Set(paths.flatMap(directoriesOf).filter((d) => d === CONVENTIONAL_ROOT || d.endsWith(`/${CONVENTIONAL_ROOT}`)))].sort();
   if (files.length > 0) {

@@ -33,8 +33,9 @@ export {
   listJavaFiles,
   loadProjectFiles,
   pathsInsideRoot,
+  selectJavaPaths,
 } from "./project.ts";
-export type { AnalysisOptions, CollectOptions, ImpactAnalysis, ProjectAnalysis, ProjectFiles } from "./project.ts";
+export type { AnalysisOptions, CollectOptions, ImpactAnalysis, ProjectAnalysis, ProjectFiles, TreeEntry } from "./project.ts";
 export { computeChangeImpact, UNMAPPED_ORDER } from "./core/impact.ts";
 export type { ChangedFile, ChangeImpact, DirectDependents, ImpactedType, UnmappedReason } from "./core/impact.ts";
 export { canonicalParams, decodeCursor, encodeCursor, MAX_PARAMS_BYTES } from "./core/output/cursor.ts";
@@ -64,7 +65,7 @@ export type { BaselineMarks, BaselineMode, BaselineState, SeverityFilter, Violat
 export { baselineState } from "./core/output/violation-view.ts";
 export { applyBaseline, BASELINE_FILE, BASELINE_VERSION, compareEntries, describeEntry, entriesOf, entryKey, parseBaseline, serializeBaseline } from "./core/rules/baseline.ts";
 export type { BaselineApplication, BaselineEntry, BaselineResult } from "./core/rules/baseline.ts";
-export { isTestSource, scopeFiles } from "./core/rules/scope.ts";
+export { filterScope, isTestSource, scopeFiles } from "./core/rules/scope.ts";
 export { DEFAULT_EXCLUDE, DEFAULT_SOURCE_ROOTS, parseBlueprint, UNASSIGNED_RULE } from "./core/rules/config.ts";
 export type {
   Blueprint,
@@ -104,3 +105,11 @@ export { HOOK_BUDGET, renderHookReport, violationsOfChangedTypes } from "./core/
 export type { HookReportInput, HookRules } from "./core/output/hook-view.ts";
 export { ruleGroups } from "./core/output/violation-view.ts";
 export { reportChanges } from "./change-report.ts";
+export { compareArchitecture } from "./core/compare.ts";
+export type { ArchitectureComparison, NamespaceChange, NamespaceShift, ViolationComparison } from "./core/compare.ts";
+export { baseParameterError, cursorCommit, MAX_BASE_LENGTH, renderComparison, renderGitError } from "./core/output/compare-view.ts";
+export type { CompareOutputOptions, CompareQuery, CompareSection, CompareSubject } from "./core/output/compare-view.ts";
+export { baseError, GitFailure, isCommitId, listTree, readBlobs, resolveBase } from "./git.ts";
+export type { GitError, GitErrorKind, ResolvedBase, TreeFile } from "./git.ts";
+export { compareWithBase } from "./compare.ts";
+export type { BaseComparison, BlueprintChange, CompareOptions } from "./compare.ts";

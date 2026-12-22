@@ -156,6 +156,8 @@ interface RankedGroup {
 export interface BaselineMarks {
   frozen: (v: Violation) => boolean;
   newEdge: (v: CycleViolation, e: Pick<CycleEdge, "from" | "to">) => boolean;
+  /** What new edges are new since: "the baseline" unless said (compare_architecture: the base commit). */
+  since?: string;
 }
 
 const FROZEN = " (frozen)";
@@ -207,7 +209,7 @@ function cycleSections(violations: readonly CycleViolation[], marks: BaselineMar
       return {
         head:
           `${plural(v.members.length, CYCLE_NOUN[v.level])}: ${v.example.map(name).join(" -> ")}` +
-          (frozen ? FROZEN : partly ? ` (${plural(added, "new edge")} since the baseline)` : ""),
+          (frozen ? FROZEN : partly ? ` (${plural(added, "new edge")} since ${marks!.since ?? "the baseline"})` : ""),
         items: v.edges.map((e) => {
           const mark = partly && marks!.newEdge(v, e) ? NEW_EDGE : "";
           if (v.level !== "class") return { label: `${name(e.from)} -> ${name(e.to)} (${plural(e.typeEdges, "type edge")})${mark}` };

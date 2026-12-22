@@ -2,7 +2,7 @@
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
-**상태:** Phase 3 완료, Phase 4 진행 중. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`를 stdio 서버로 제공하고, Claude Code hook으로 편집한 턴의 끝에 위반과 돌려 볼 테스트를 알려 줍니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
+**상태:** Phase 3 완료, Phase 4 진행 중. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`, `compare_architecture`를 stdio 서버로 제공하고, Claude Code hook으로 편집한 턴의 끝에 위반과 돌려 볼 테스트를 알려 줍니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
 
 ---
 
@@ -65,6 +65,14 @@ npm install && npm run build
 그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`와 `exclude` 범위의 `.java`만 분석합니다.** 둘 다 쓰지 않으면 모든 깊이의 `src/main/java`(`**/src/main/java`)에서 테스트 소스(`**/src/test/**`)와 Gradle `buildSrc`를 뺀 범위이므로, 단일 모듈과 멀티 모듈 모두 그대로 동작합니다. `sourceRoots`나 `exclude`를 쓰면 그 범위가 그대로 쓰이고 기본 제외는 적용되지 않으니, 필요하면 함께 적습니다([ADR-0012](docs/adr/0012-default-source-roots.md)). 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
 
 `analyze_change_impact`는 바뀐 파일 경로 목록(`git diff --name-only`의 출력 등)을 받아, 그 파일의 타입에 직접 의존하는 타입(위치 포함), 돌려 볼 테스트 타입, 더 멀리 닿는 타입(거리와 경유 타입)을 씁니다. 이 도구만 위 범위에 테스트 소스(경로에서 처음 나오는 `src/test/` 바로 뒤가 `java/`인 파일, `buildSrc` 제외)를 더해 분석하며, 테스트가 아닌 코드는 테스트 타입을 보지 않는 것으로 해석합니다. 영향은 타입 단위라서 타입의 어느 부분이 바뀌었든 의존하는 타입을 모두 씁니다([ADR-0013](docs/adr/0013-change-impact-tool.md)).
+
+`compare_architecture`는 git 기준(`base`: 브랜치, 태그, 커밋)을 받아, 지금 브랜치가 그 기준에서 갈라진 시점(`base`와 `HEAD`의 merge-base)과 작업 트리(커밋하지 않은 수정 포함)를 비교합니다([ADR-0018](docs/adr/0018-compare-architecture.md)). 기준 시점은 저장해 두지 않고 부를 때 git에서 읽어 분석합니다.
+
+- 새로 생긴 위반과 사라진 위반 항목(키는 기준선과 같습니다), 생기거나 사라진 패키지 간 의존(근거 타입 의존 최대 3개와 위치), 생기거나 사라진 타입, 양쪽에 있는 패키지 간 의존의 타입 의존 증감을 이 순서로 씁니다. 외부 라이브러리 의존은 비교하지 않습니다.
+- 두 시점 모두 **현재** `blueprint.yml`과 그 범위로 판정하고, 기준선 파일은 쓰지 않습니다. 기준 시점의 `blueprint.yml`이 달랐다면 그렇다고 알립니다. 현재 규칙을 기준 시점에 적용할 수 없으면(기준 시점에만 있던 타입이 두 레이어에 맞는 경우 등) 위반만 비교하지 않고 이유를 씁니다.
+- git은 읽기만 합니다(`rev-parse`, `merge-base`, `ls-tree`, `cat-file`). 작업 트리, 인덱스, 브랜치를 건드리지 않고, partial clone에서도 객체를 내려받지 않습니다(`--no-lazy-fetch`. 이 옵션을 모르는 오래된 git이면 git을 올리라고 알립니다). 얕은 클론이라 공통 조상이 없으면 `git fetch --unshallow`를, partial clone에 기준 시점의 객체가 없으면 `git fetch --refetch --no-filter origin`을 안내합니다(필터 없이 이력 전체를 다시 받습니다. 그냥 `git fetch`로는 채워지지 않습니다).
+- 기준 시점에 있던 서브모듈 안의 파일과 심볼릭 링크는 비교하지 않습니다. 브랜치에서 새로 추가한 서브모듈의 파일은 새 타입으로 나옵니다. 분석 루트가 저장소의 하위 디렉터리여도 됩니다.
+- 커서에는 비교한 커밋이 들어 있어, 다음 쪽을 받는 사이 `base`가 움직여도 같은 커밋과 비교합니다(첫 줄에 알립니다). 커서와 함께 같은 `base`를 다시 줍니다.
 
 ### 기준선: 기존 위반 동결
 
@@ -138,7 +146,7 @@ MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 �
 | `get_dependency_graph` | 패키지·클래스 의존관계 조회 | Phase 2 (제공 중) |
 | `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 (제공 중) |
 | `analyze_change_impact` | 바뀐 파일 목록에서 영향받는 타입과 돌려 볼 테스트 찾기 | Phase 3 (제공 중) |
-| `compare_architecture` | 이전 스냅샷과 현재 구조 비교 | Phase 4 |
+| `compare_architecture` | git 기준(merge-base)과 작업 트리의 구조 비교 | Phase 4 (제공 중) |
 | `analyze_architecture` | 위 결과를 묶은 프로젝트 아키텍처 요약 | Phase 4 |
 | `check_document_drift` | 설계 문서와 실제 구현 간 불일치 확인 | Phase 5 |
 
@@ -149,7 +157,7 @@ MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 �
 - Java 소스에 대한 AST 기반 정적 분석 (TypeScript에서 Java 파싱하기)
 - 의존성 그래프 구축과 순환 참조 탐지 (SCC)
 - Git diff 기반 증분 분석과 파일 해시 캐싱
-- 아키텍처 스냅샷 저장과 버전 간 비교
+- 버전 간 아키텍처 비교 (스냅샷을 저장하지 않고 git의 기준 시점을 그때 분석)
 - 사용자 정의 아키텍처 규칙 엔진 (`blueprint.yml`)
 - **LLM 친화적 출력 설계**: 수천 개 노드의 그래프를 컨텍스트 예산 안에 담는 방법
 
@@ -163,7 +171,7 @@ MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 �
 - [x] **Phase 1**: MCP 없이 핵심 엔진 구현 (Java 파싱 → 의존성 그래프 → 순환 탐지)
 - [x] **Phase 2**: 최소 MCP 서버 (`get_dependency_graph`, `detect_architecture_violation`) + 도그푸딩
 - [x] **Phase 3**: `analyze_change_impact`, 에이전트 hook 연동 + 도그푸딩
-- [ ] **Phase 4** ([ADR-0015](docs/adr/0015-phase4-scope.md)): 기준선(기존 위반 동결, [ADR-0016](docs/adr/0016-violation-baseline.md) 구현됨) → 분석 캐시(파일별 파싱 결과 재사용, [ADR-0017](docs/adr/0017-analysis-cache.md) 구현됨) → 스냅샷과 `compare_architecture` → `analyze_architecture`
+- [ ] **Phase 4** ([ADR-0015](docs/adr/0015-phase4-scope.md)): 기준선(기존 위반 동결, [ADR-0016](docs/adr/0016-violation-baseline.md) 구현됨) → 분석 캐시(파일별 파싱 결과 재사용, [ADR-0017](docs/adr/0017-analysis-cache.md) 구현됨) → `compare_architecture`(git 기준 시점과 작업 트리 비교, [ADR-0018](docs/adr/0018-compare-architecture.md) 구현됨) → `analyze_architecture`
 - [ ] **Phase 5**: `check_document_drift`
 
 ## 기술 스택
