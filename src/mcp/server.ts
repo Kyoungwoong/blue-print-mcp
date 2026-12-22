@@ -7,7 +7,14 @@ import {
   type AnalysisCache,
   analyzeImpactProject,
   analyzeProject,
+  type BaseComparison,
+  baseParameterError,
   changedFilesError,
+  compareWithBase,
+  type CompareOutputOptions,
+  cursorCommit,
+  type GitError,
+  MAX_BASE_LENGTH,
   computeChangeImpact,
   DEFAULT_BUDGET,
   type ImpactAnalysis,
@@ -20,6 +27,8 @@ import {
   type ProjectAnalysis,
   renderBlueprintProblems,
   renderChangeImpact,
+  renderComparison,
+  renderGitError,
   renderDependencyGraph,
   renderError,
   renderMissingBlueprint,
@@ -42,6 +51,8 @@ export interface ServerOptions {
   analyze?: (root: string) => Promise<ProjectAnalysis>;
   /** Replaces the change impact analysis: the project with its test sources, and the changed files (tests). */
   analyzeImpact?: (root: string, files: readonly string[]) => Promise<ImpactAnalysis | { outside: string[] }>;
+  /** Replaces the comparison with a git base point (tests). */
+  compare?: (root: string, base: string, commit: string | undefined) => Promise<BaseComparison | { error: GitError }>;
   /** Where to report unexpected failures; stdout belongs to the protocol. */
   log?: (message: string) => void;
 }
@@ -79,6 +90,17 @@ const IMPACT_DESCRIPTION = [
   "The reply starts with a one-line summary, stays within a character budget, and ends with a cursor when",
   "there is more; pass the cursor with the same files. Narrow with section and namespaces (exact package",
   "names of the affected types).",
+].join(" ");
+
+const COMPARE_DESCRIPTION = [
+  "How the working tree changed the architecture since a git base (a branch, tag or commit): the base point",
+  "is where the current branch left base (their merge base), uncommitted edits included. Lists new rule",
+  "violations and violation entries gone (by the same keys as blueprint-baseline.json), package dependencies",
+  "that appeared or disappeared with the type dependencies behind them, and types added or removed.",
+  "Both points are judged by the current blueprint.yml and its scope. Runs read-only git commands locally;",
+  "nothing is fetched or written. The reply starts with a one-line summary, stays within a character budget,",
+  "and ends with a cursor when there is more; pass the cursor with the same base.",
+  "Narrow with section and namespaces (exact package names: changes from or to them).",
 ].join(" ");
 
 // Strict: an unknown key (a typo like `namespace`) is an error, not a silently wider result.
@@ -139,6 +161,23 @@ const impactInput = z.strictObject({
   cursor: z.string().optional().describe("The cursor from the previous reply, to get the next page; pass the same files with it."),
 });
 
+const compareInput = z.strictObject({
+  base: z.string().max(MAX_BASE_LENGTH).describe('The branch, tag or commit to compare with, e.g. "main". The base point is its merge base with HEAD.'),
+  section: z
+    .enum(["all", "violations", "dependencies", "types"])
+    .optional()
+    .describe("violations (new and gone), dependencies (between packages), types, or all (default)."),
+  namespaces: z.array(z.string()).optional().describe('Only changes from or to these packages, e.g. ["com.shop.order"]. Omit for all.'),
+  budget: z
+    .number()
+    .int()
+    .min(MIN_BUDGET)
+    .max(MAX_BUDGET)
+    .optional()
+    .describe(`Reply size in characters, ${MIN_BUDGET}-${MAX_BUDGET}. Default ${DEFAULT_BUDGET}. When a reply is cut, narrow with section or namespaces rather than raising this.`),
+  cursor: z.string().optional().describe("The cursor from the previous reply, to get the next page; pass the same base with it."),
+});
+
 const toResult = (output: OutputResult) => ({
   content: [{ type: "text" as const, text: output.text }],
   ...(output.ok ? {} : { isError: true }),
@@ -149,6 +188,8 @@ export function createServer(options: ServerOptions): McpServer {
   const store = cache ? { store: cache } : {};
   const analyze = options.analyze ?? ((root: string) => analyzeProject(root, store));
   const analyzeImpact = options.analyzeImpact ?? ((root: string, files: readonly string[]) => analyzeImpactProject(root, files, store));
+  const compare =
+    options.compare ?? ((root: string, base: string, commit: string | undefined) => compareWithBase(root, base, { ...store, ...(commit ? { commit } : {}) }));
   const log = options.log ?? ((message: string) => process.stderr.write(`${message}\n`));
   const server = new McpServer({ name: pkg.name, version: pkg.version });
 
@@ -250,6 +291,32 @@ export function createServer(options: ServerOptions): McpServer {
       const note = brokenBlueprint(project);
       if (note) request.note = note;
       return toResult(renderChangeImpact(project.graph, computeChangeImpact(project.graph, project.changed), request));
+    },
+  );
+
+  server.registerTool(
+    "compare_architecture",
+    {
+      title: "Architecture changes since a git base",
+      description: COMPARE_DESCRIPTION,
+      inputSchema: compareInput,
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      const bad = baseParameterError(args.base);
+      if (bad) return toResult(bad);
+      // A cursor pins the commit its first page compared with, wherever the base points now (ADR-0018).
+      const pinned = args.cursor !== undefined ? cursorCommit(args.cursor) : undefined;
+      const compared = await load("compare_architecture", () => compare(options.root, args.base, pinned));
+      if (failed(compared)) return compared;
+      if ("error" in compared) return toResult(renderGitError(compared.error, args.base));
+      const request: CompareOutputOptions = { query: {} };
+      if (args.namespaces !== undefined) request.query!.namespaces = args.namespaces;
+      if (args.section !== undefined) request.query!.section = args.section;
+      if (args.budget !== undefined) request.budget = args.budget;
+      if (args.cursor !== undefined) request.cursor = args.cursor;
+      const { baseGraph, currentGraph, comparison, ...subject } = compared;
+      return toResult(renderComparison(subject, baseGraph, currentGraph, comparison, request));
     },
   );
 

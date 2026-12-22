@@ -53,7 +53,7 @@ describe("MCP adapter", () => {
     const { client, close } = await connect();
     const { tools } = await client.listTools();
     await close();
-    assert.deepEqual(tools.map((t) => t.name), ["get_dependency_graph", "detect_architecture_violation", "analyze_change_impact"]);
+    assert.deepEqual(tools.map((t) => t.name), ["get_dependency_graph", "detect_architecture_violation", "analyze_change_impact", "compare_architecture"]);
     const tool = tools[0]!;
     assert.deepEqual(tool.annotations, { readOnlyHint: true, idempotentHint: true, openWorldHint: false });
     const schema = tool.inputSchema as { properties: Record<string, { type?: string; enum?: string[]; minimum?: number; maximum?: number; description?: string }>; required?: string[] };

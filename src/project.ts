@@ -48,29 +48,51 @@ export interface AnalysisOptions extends CollectOptions {
   store?: FactsStore;
 }
 
-/** Root-relative "/" paths of the .java files under `root`, sorted. Reads no file contents. */
-export function listJavaFiles(root: string, options: CollectOptions = {}): string[] {
+/** One directory entry as the walk sees it. Symbolic links and submodules are neither files nor directories. */
+export interface TreeEntry {
+  name: string;
+  kind: "file" | "directory" | "other";
+}
+
+/**
+ * Root-relative "/" paths of the .java files in a directory tree, sorted. `list` gives the entries
+ * of a root-relative "/" directory ("" is the root). The file system and a git tree (ADR-0018) are
+ * walked by the same rules, so both points of a comparison skip the same directories.
+ */
+export function selectJavaPaths(list: (dir: string) => readonly TreeEntry[], options: CollectOptions = {}): string[] {
   const excluded = new Set(options.excludeDirs ?? DEFAULT_EXCLUDED_DIRS);
   const buildOutput = new Set(options.buildOutputDirs ?? DEFAULT_BUILD_OUTPUT_DIRS);
   const files: string[] = [];
   const walk = (dir: string, underSrc: boolean) => {
-    const entries = readdirSync(dir, { withFileTypes: true });
+    const entries = list(dir);
     const isModuleRoot =
-      dir === root ||
-      entries.some((e) => (e.isFile() && BUILD_FILES.has(e.name)) || (!underSrc && e.isDirectory() && e.name === "src"));
-    // Symbolic links are neither files nor directories here, so link loops cannot happen.
+      dir === "" ||
+      entries.some((e) => (e.kind === "file" && BUILD_FILES.has(e.name)) || (!underSrc && e.kind === "directory" && e.name === "src"));
     for (const entry of entries) {
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
+      const path = dir === "" ? entry.name : `${dir}/${entry.name}`;
+      if (entry.kind === "directory") {
         if (excluded.has(entry.name) || (isModuleRoot && buildOutput.has(entry.name))) continue;
-        walk(full, underSrc || entry.name === "src");
-      } else if (entry.isFile() && entry.name.endsWith(".java")) {
-        files.push(relative(root, full).split(sep).join("/"));
+        walk(path, underSrc || entry.name === "src");
+      } else if (entry.kind === "file" && entry.name.endsWith(".java")) {
+        files.push(path);
       }
     }
   };
-  walk(root, false);
+  walk("", false);
   return files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** Root-relative "/" paths of the .java files under `root`, sorted. Reads no file contents. */
+export function listJavaFiles(root: string, options: CollectOptions = {}): string[] {
+  // Symbolic links are neither files nor directories here, so link loops cannot happen.
+  return selectJavaPaths(
+    (dir) =>
+      readdirSync(dir === "" ? root : join(root, ...dir.split("/")), { withFileTypes: true }).map((e) => ({
+        name: e.name,
+        kind: e.isDirectory() ? "directory" : e.isFile() ? "file" : "other",
+      })),
+    options,
+  );
 }
 
 const readSource = (root: string, path: string) => readFileSync(join(root, path), "utf8").replace(/^\uFEFF/, "");
