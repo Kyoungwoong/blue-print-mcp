@@ -1,12 +1,13 @@
 // The analysis cache on disk (ADR-0017): every file's facts by content hash, in one JSON file under
 // the analysis root's .blueprint/cache/, which ignores itself in git. Only the adapters' entry
 // points open it; the library analyzes without it unless given a store. A cache that cannot be read
-// starts empty, and one that cannot be written leaves the analysis as it was: it is never an error.
+// starts empty, and one that cannot be written leaves the analysis as it was: it is never an error,
+// and the process does not try to write it again.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JavaFileFacts } from "./lang/java/extract.ts";
-import { factsFingerprint, type FactsStore, MemoryFactsStore, restoredFacts, storedFacts } from "./lang/java/facts-store.ts";
+import { factsFingerprint, type FactsStore, restoredFacts, storedFacts } from "./lang/java/facts-store.ts";
 
 /** The cache directory, relative to the analysis root. */
 export const CACHE_DIR = ".blueprint/cache";
@@ -61,20 +62,32 @@ function readEntries(path: string, fingerprint: string): Map<string, Entry> | un
   return entries;
 }
 
-/** The cache of one analysis root on disk, kept in memory between saves (a server keeps it for its life, ADR-0017 7a). */
-export class DiskAnalysisCache implements AnalysisCache {
+/** A temporary file older than this was left by a process that died before renaming it. */
+const STALE_TEMP_MS = 60 * 60 * 1000;
+
+/**
+ * The cache of one analysis root, kept in memory between saves (a server keeps it for its life,
+ * ADR-0017 7a), and on disk when it has a fingerprint. In memory as on disk, entries unused for
+ * more than CACHE_KEEP_DAYS days are dropped at each save, so a long-lived server does not keep
+ * every version of every file it ever saw.
+ */
+export class ProjectAnalysisCache implements AnalysisCache {
   readonly #dir: string;
   readonly #file: string;
-  readonly #fingerprint: string;
+  readonly #fingerprint: string | undefined;
   readonly #today: () => string;
   readonly #onWriteError: ((error: unknown) => void) | undefined;
+  /** False without a fingerprint, and from the first failed write on: this process stops writing. */
+  #disk: boolean;
   #entries: Map<string, Entry> | undefined;
   #changed = false;
 
-  constructor(root: string, fingerprint: string, options: CacheOptions = {}) {
+  /** Without a fingerprint, the cache lives in memory only and never touches the disk. */
+  constructor(root: string, fingerprint: string | undefined, options: CacheOptions = {}) {
     this.#dir = join(root, ...CACHE_DIR.split("/"));
     this.#file = join(this.#dir, CACHE_FILE);
     this.#fingerprint = fingerprint;
+    this.#disk = fingerprint !== undefined;
     this.#today = options.today ?? utcToday;
     this.#onWriteError = options.onWriteError;
   }
@@ -82,7 +95,7 @@ export class DiskAnalysisCache implements AnalysisCache {
   /** Read on first use only: later analyses in the same process use what is in memory. */
   #load(): Map<string, Entry> {
     if (!this.#entries) {
-      this.#entries = readEntries(this.#file, this.#fingerprint) ?? new Map();
+      this.#entries = (this.#disk ? readEntries(this.#file, this.#fingerprint!) : undefined) ?? new Map();
     }
     return this.#entries;
   }
@@ -115,28 +128,36 @@ export class DiskAnalysisCache implements AnalysisCache {
     this.#changed = true;
   }
 
-  save(): void {
-    if (!this.#changed || !this.#entries) return;
-    const today = this.#today();
-    const oldest = Date.parse(today) - CACHE_KEEP_DAYS * DAY_MS;
-    try {
-      // Another process (the hook, a server) may have written since this one read: keep its entries.
-      const onDisk = readEntries(this.#file, this.#fingerprint);
-      for (const [hash, entry] of onDisk ?? []) {
-        const mine = this.#entries.get(hash);
-        if (!mine) this.#entries.set(hash, entry);
-        else if (entry.used > mine.used) mine.used = entry.used;
-      }
-      for (const [hash, entry] of this.#entries) {
-        if (Date.parse(entry.used) < oldest) this.#entries.delete(hash);
-      }
-      const entries: Record<string, { used: string; facts: unknown }> = {};
-      for (const [hash, entry] of this.#entries) entries[hash] = { used: entry.used, facts: entry.facts ? storedFacts(entry.facts) : entry.stored };
-      const text = JSON.stringify({ format: CACHE_FORMAT, fingerprint: this.#fingerprint, entries });
+  #prune(entries: Map<string, Entry>): void {
+    const oldest = Date.parse(this.#today()) - CACHE_KEEP_DAYS * DAY_MS;
+    for (const [hash, entry] of entries) {
+      if (Date.parse(entry.used) < oldest) entries.delete(hash);
+    }
+  }
 
+  save(): void {
+    const entries = this.#entries;
+    if (!this.#changed || !entries) return;
+    this.#changed = false;
+    if (!this.#disk) {
+      this.#prune(entries);
+      return;
+    }
+    try {
+      // The directory first: where it cannot be made, nothing else is worth doing.
       mkdirSync(this.#dir, { recursive: true });
       const ignore = join(this.#dir, ".gitignore");
       if (!existsSync(ignore)) writeFileSync(ignore, "*\n", "utf8");
+      // Another process (the hook, a server) may have written since this one read: keep its entries.
+      for (const [hash, entry] of readEntries(this.#file, this.#fingerprint!) ?? []) {
+        const mine = entries.get(hash);
+        if (!mine) entries.set(hash, entry);
+        else if (entry.used > mine.used) mine.used = entry.used;
+      }
+      this.#prune(entries);
+      const stored: Record<string, { used: string; facts: unknown }> = {};
+      for (const [hash, entry] of entries) stored[hash] = { used: entry.used, facts: entry.facts ? storedFacts(entry.facts) : entry.stored };
+      const text = JSON.stringify({ format: CACHE_FORMAT, fingerprint: this.#fingerprint, entries: stored });
       // Written aside and renamed, so a reader never sees half a file; the name is this process's own.
       const temp = join(this.#dir, `${CACHE_FILE}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
       try {
@@ -146,16 +167,31 @@ export class DiskAnalysisCache implements AnalysisCache {
         rmSync(temp, { force: true });
         throw error;
       }
-      this.#changed = false;
     } catch (error) {
+      // A read-only checkout fails the same way every time: this process stops trying (a server
+      // would otherwise merge and serialize the whole cache on every call), and keeps its facts in
+      // memory. A process started later tries again.
+      this.#disk = false;
+      this.#prune(entries);
       this.#onWriteError?.(error);
+      return;
+    }
+    this.#removeStaleTemps();
+  }
+
+  /** Temporary files of processes that died between writing and renaming. Best effort. */
+  #removeStaleTemps(): void {
+    try {
+      const now = Date.now();
+      for (const name of readdirSync(this.#dir)) {
+        if (!name.startsWith(`${CACHE_FILE}.`) || !name.endsWith(".tmp")) continue;
+        const path = join(this.#dir, name);
+        if (now - statSync(path).mtimeMs > STALE_TEMP_MS) rmSync(path, { force: true });
+      }
+    } catch {
+      // another process removed or renamed it first, or the directory cannot be listed
     }
   }
-}
-
-/** Shares facts within a process only. */
-class MemoryAnalysisCache extends MemoryFactsStore implements AnalysisCache {
-  save(): void {}
 }
 
 /** Whether the environment turns the disk cache off. */
@@ -168,7 +204,6 @@ export function diskCacheDisabled(env: NodeJS.ProcessEnv = process.env): boolean
  * BLUEPRINT_CACHE=off or when the fingerprint cannot be made whole.
  */
 export function openAnalysisCache(root: string, options: CacheOptions & { env?: NodeJS.ProcessEnv } = {}): AnalysisCache {
-  if (diskCacheDisabled(options.env)) return new MemoryAnalysisCache();
-  const fingerprint = options.fingerprint ?? factsFingerprint();
-  return fingerprint === undefined ? new MemoryAnalysisCache() : new DiskAnalysisCache(root, fingerprint, options);
+  const fingerprint = diskCacheDisabled(options.env) ? undefined : (options.fingerprint ?? factsFingerprint());
+  return new ProjectAnalysisCache(root, fingerprint, options);
 }

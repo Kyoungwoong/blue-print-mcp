@@ -19,7 +19,7 @@ export { analyzeJavaSources } from "./lang/java/analyze.ts";
 export type { JavaAnalysisOptions, SourceFile } from "./lang/java/analyze.ts";
 export { contentHash, factsFingerprint, MemoryFactsStore } from "./lang/java/facts-store.ts";
 export type { FactsStore } from "./lang/java/facts-store.ts";
-export { CACHE_DIR, CACHE_ENV, CACHE_FILE, DiskAnalysisCache, diskCacheDisabled, openAnalysisCache } from "./cache.ts";
+export { CACHE_DIR, CACHE_ENV, CACHE_FILE, ProjectAnalysisCache, diskCacheDisabled, openAnalysisCache } from "./cache.ts";
 export type { AnalysisCache, CacheOptions } from "./cache.ts";
 export { JAVA_LANG_BASELINE } from "./lang/java/java-lang.ts";
 export {
