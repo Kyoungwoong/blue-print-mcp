@@ -64,7 +64,7 @@ interface EffectiveQuery {
   section: CompareSection;
 }
 
-/** Longest base taken: its name goes into every cursor (ADR-0007 caps the parameters at 500 bytes). */
+/** Longest base taken, in UTF-8 bytes: its name goes into every cursor (ADR-0007 caps the parameters at 500 bytes). */
 export const MAX_BASE_LENGTH = 200;
 /** Type dependencies shown under one package dependency (ADR-0018: "근거 타입 의존 최대 3개"). */
 const SHOWN_DEPENDENCIES = 3;
@@ -92,7 +92,8 @@ export function baseParameterError(base: unknown): OutputResult | undefined {
   if (typeof base !== "string" || base.trim() === "") {
     return invalidParameter("base must name a branch, tag or commit.", 'Call again with base like "main".');
   }
-  if (base.length > MAX_BASE_LENGTH) return invalidParameter(`base is longer than ${MAX_BASE_LENGTH} characters.`, "Call again with a shorter name, or the commit id.");
+  if (Buffer.byteLength(base, "utf8") > MAX_BASE_LENGTH) return invalidParameter(`base is longer than ${MAX_BASE_LENGTH} bytes.`, "Call again with a shorter name, or the commit id.");
+  if (base.includes("..")) return invalidParameter(`base must name one commit, not a range, got ${quote(base)}.`, 'Call again with the branch the work started from, like base="main": the comparison finds where they diverged.');
   if (base.startsWith("-")) return invalidParameter(`base may not start with "-", got ${quote(base)}.`, 'Call again with a branch, tag or commit, like base="main".');
   if (/[\u0000-\u001f\u007f]/.test(base)) return invalidParameter("base may not contain control characters.", 'Call again with a branch, tag or commit, like base="main".');
   return undefined;
@@ -252,14 +253,6 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
     if (removed.length > 0) {
       groups.push({ name: "gone package dependencies", head: `Gone package dependencies: ${removed.length}.`, ...extra, sections: removed.map((c) => dependencySection(c, true)) });
     }
-    if (shifted.length > 0) {
-      groups.push({
-        name: "changed package dependencies",
-        head: `Package dependencies both points have, with type dependencies added or removed: ${shifted.length}.`,
-        ...extra,
-        sections: [{ head: "type dependencies added / removed", items: shifted.map((s) => ({ label: `${show(s.from)} -> ${show(s.to)}: +${s.added} -${s.removed}` })) }],
-      });
-    }
   }
 
   const newTypes = comparison.types.added.filter((t) => wanted(t.namespace));
@@ -269,6 +262,17 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
     const extra = narrow ? { narrow } : {};
     if (newTypes.length > 0) groups.push({ name: "new types", head: `New types: ${newTypes.length}.`, ...extra, sections: typeSections(newTypes) });
     if (goneTypes.length > 0) groups.push({ name: "gone types", head: `Gone types: ${goneTypes.length} (locations at the base).`, ...extra, sections: typeSections(goneTypes) });
+  }
+
+  // Last (ADR-0018): counts only, for package dependencies both points have.
+  if (show_("dependencies") && shifted.length > 0) {
+    const narrow = narrowTo("dependencies");
+    groups.push({
+      name: "changed package dependencies",
+      head: `Package dependencies both points have, with type dependencies added or removed: ${shifted.length}.`,
+      ...(narrow ? { narrow } : {}),
+      sections: [{ head: "type dependencies added / removed", items: shifted.map((s) => ({ label: `${show(s.from)} -> ${show(s.to)}: +${s.added} -${s.removed}` })) }],
+    });
   }
 
   const target =
@@ -281,7 +285,7 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
   const unchanged = newViolations + goneEntries + added.length + removed.length + shifted.length + newTypes.length + goneTypes.length === 0;
   const summary: OutputDocument["summary"] = {
     scale:
-      `Compared with ${target} -> working tree: ${plural(subject.changedFiles, ".java file")} changed; ` +
+      `Compared with ${target} -> working tree: ${plural(subject.changedFiles, "source file")} changed; ` +
       (unchanged && "applied" in v
         ? "no architectural change (types, package dependencies and violations are the same)."
         : `${violationsPart}; package dependencies +${added.length} -${removed.length}` +

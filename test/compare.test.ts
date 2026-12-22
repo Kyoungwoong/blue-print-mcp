@@ -19,8 +19,11 @@ after(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
 
+/** The environment without GIT_* variables, so a run from inside a git hook cannot act on the outer repository. */
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith("GIT_")));
+
 function git(dir: string, ...args: string[]): string {
-  const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+  const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: cleanEnv() });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
@@ -156,9 +159,10 @@ describe("compareWithBase", () => {
     const out = renderComparison(subject, baseGraph, currentGraph, comparison);
     assert.equal(out.ok, true);
     const first = out.text.split("\n")[0]!;
-    assert.match(first, new RegExp(`^Compared with "trunk" \\(merge base ${s.forked.slice(0, 7)}\\) -> working tree: 4 \\.java files changed;`));
+    assert.match(first, new RegExp(`^Compared with "trunk" \\(merge base ${s.forked.slice(0, 7)}\\) -> working tree: 4 source files changed;`));
     assert.match(first, /violations \+1 new, 1 gone entry; package dependencies \+1 -1 \(1 changed inside\); types \+2 -1\./);
-    const order = ["## New: ", "## Gone: 1 violation entry", "## New package dependencies: 1.", "## Gone package dependencies: 1.", "## Package dependencies both points have", "## New types: 2.", "## Gone types: 1"];
+    // ADR-0018: violations, package dependencies, types, then the counts inside package dependencies both points have.
+    const order = ["## New: ", "## Gone: 1 violation entry", "## New package dependencies: 1.", "## Gone package dependencies: 1.", "## New types: 2.", "## Gone types: 1", "## Package dependencies both points have"];
     const at = order.map((h) => out.text.indexOf(h));
     assert.ok(at.every((i) => i > 0), `missing a group: ${JSON.stringify(at)}`);
     assert.deepEqual([...at].sort((a, b) => a - b), at);
@@ -193,9 +197,32 @@ describe("compareWithBase", () => {
     assert.equal(failure(await compareWithBase(s.root, "trunk", { commit: "0".repeat(40) })).kind, "unknown-commit");
   });
 
-  test("a base that names nothing, or looks like an option, is refused before any comparison", async () => {
+  test("a base that names nothing, looks like an option, or names a range is refused before any comparison", async () => {
     assert.equal(failure(await compareWithBase(s.root, "nowhere")).kind, "unknown-base");
     assert.equal(failure(await compareWithBase(s.root, "--output=x")).kind, "invalid-base");
+    // A range would shift rev-parse's lines and compare HEAD with the working tree, silently.
+    assert.equal(failure(await compareWithBase(s.root, "trunk...HEAD")).kind, "invalid-base");
+    assert.equal(failure(await compareWithBase(s.root, "trunk..HEAD")).kind, "invalid-base");
+    // Other notations for several commits fail too (git refuses them with ^{commit}; the line count would catch the rest).
+    assert.ok(["invalid-base", "unknown-base"].includes(failure(await compareWithBase(s.root, "HEAD^!")).kind));
+  });
+
+  test("git variables of the caller's environment do not point the comparison elsewhere", async () => {
+    const other = newRepo();
+    write(other, "x.txt", "other\n");
+    commit(other, "other");
+    const saved = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+    process.env.GIT_DIR = join(other, ".git");
+    process.env.GIT_WORK_TREE = other;
+    try {
+      const r = ok(await compareWithBase(s.root, "trunk"));
+      assert.equal(r.commit, s.forked);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 
   test("blueprint.yml changed since the base is reported, and both points use the current one", async () => {
@@ -295,7 +322,7 @@ describe("git failures", () => {
     const shallow = mkdtempSync(join(tmpdir(), "bp-compare-shallow-"));
     made.push(shallow);
     const url = `file:///${repo.replace(/\\/g, "/").replace(/^\//, "")}`;
-    const cloned = spawnSync("git", ["clone", "-q", "--depth", "1", "--no-single-branch", "-b", "work", url, shallow], { encoding: "utf8" });
+    const cloned = spawnSync("git", ["clone", "-q", "--depth", "1", "--no-single-branch", "-b", "work", url, shallow], { encoding: "utf8", env: cleanEnv() });
     assert.equal(cloned.status, 0, cloned.stderr);
     git(shallow, "config", "core.autocrlf", "false");
     assert.equal(failure(await compareWithBase(shallow, "origin/trunk")).kind, "shallow");
@@ -393,6 +420,9 @@ describe("compare_architecture over MCP", () => {
     assert.ok(!good.isError);
     assert.match(textOf(good), /^Compared with "trunk" \(merge base /);
     const option = await client.callTool({ name: "compare_architecture", arguments: { base: "-c" } });
+    const range = await client.callTool({ name: "compare_architecture", arguments: { base: "trunk...HEAD" } });
+    assert.equal(range.isError, true);
+    assert.match(textOf(range), /not a range/);
     assert.equal(option.isError, true);
     const unknown = await client.callTool({ name: "compare_architecture", arguments: { base: "nowhere" } });
     assert.equal(unknown.isError, true);

@@ -1,7 +1,7 @@
 // compare_architecture's entry (ADR-0018): the base point from git, the working tree from the file
 // system, both analyzed with the current blueprint.yml and compared. Knows neither MCP nor Java syntax.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { type ArchitectureComparison, compareArchitecture } from "./core/compare.ts";
 import type { DependencyGraph } from "./core/graph.ts";
 import { checkRules, type RuleCheck } from "./core/rules/engine.ts";
@@ -72,6 +72,7 @@ function withoutSubmodules(files: ProjectFiles, submodules: readonly string[]): 
  * Git's failures come back as `{ error }`; anything else that goes wrong throws.
  */
 export async function compareWithBase(root: string, base: string, options: CompareOptions = {}): Promise<BaseComparison | { error: GitError }> {
+  root = resolve(root); // git runs elsewhere (SAFE_CWD), so a relative root must not be.
   try {
     const resolved = await resolveBase(root, base, options.commit);
     const tree = await listTree(resolved);

@@ -44,6 +44,10 @@ const CLEARED_ENV = [
   "GIT_NAMESPACE",
   "GIT_CONFIG_PARAMETERS",
   "GIT_CONFIG_COUNT",
+  "GIT_COMMON_DIR",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM",
+  "GIT_CONFIG_NOSYSTEM",
 ];
 const CLEARED_PREFIXES = ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"];
 
@@ -88,7 +92,13 @@ function run(dir: string, args: readonly string[], input?: string): Promise<RunR
     const argv = ["--no-lazy-fetch", "-C", dir, ...args];
     if (input === undefined) {
       execFile("git", argv, { cwd: SAFE_CWD, env: gitEnv(), encoding: "buffer", maxBuffer: MAX_OUTPUT, timeout: TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
-        const code = (error as (Error & { code?: unknown }) | null)?.code;
+        const code = (error as (Error & { code?: unknown; killed?: boolean }) | null)?.code;
+        if (error && (error as { killed?: boolean }).killed) {
+          return reject(new GitFailure({ kind: "failed", detail: `git ${args[0]} did not finish within ${TIMEOUT_MS / 1000} s` }));
+        }
+        if (error && code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+          return reject(new GitFailure({ kind: "failed", detail: `git ${args[0]} wrote more than ${MAX_OUTPUT / 1024 / 1024} MiB` }));
+        }
         if (error && typeof code !== "number") return reject(spawnFailure(error));
         resolve({ code: typeof code === "number" ? code : 0, stdout, stderr: stderr.toString("utf8") });
       });
@@ -104,8 +114,9 @@ function run(dir: string, args: readonly string[], input?: string): Promise<RunR
       clearTimeout(timer);
       reject(spawnFailure(error));
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       clearTimeout(timer);
+      if (signal) return reject(new GitFailure({ kind: "failed", detail: `git ${args[0]} did not finish within ${TIMEOUT_MS / 1000} s` }));
       resolve({ code: code ?? 1, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString("utf8") });
     });
     child.stdin.on("error", () => {}); // a git that exits early closes its stdin; the exit code tells why
@@ -123,10 +134,16 @@ function fail(result: RunResult, fallback: GitErrorKind = "failed"): never {
   throw new GitFailure(commonFailure(result.stderr) ?? { kind: fallback, detail: firstLine(result.stderr) || `git exited with ${result.code}` });
 }
 
-/** A base as the tool takes it: a name git resolves to a commit. Options are refused, not passed on. */
+/**
+ * A base as the tool takes it: a name git resolves to one commit. Options are refused, not passed
+ * on: rev-parse would echo --end-of-options back into its output, which is read by position, so a
+ * leading "-" is refused instead (ADR-0018 asked for --end-of-options; the other commands get only
+ * commit ids). Ranges ("a..b", "a...b") name several commits and are refused too.
+ */
 export function baseError(base: string): string | undefined {
   if (base.trim() === "") return "base is empty";
   if (base.startsWith("-")) return "base may not start with \"-\"";
+  if (base.includes("..")) return "base must name one commit, not a range";
   if (/[\u0000-\u001f\u007f]/.test(base)) return "base may not contain control characters";
   return undefined;
 }
@@ -170,8 +187,12 @@ export async function resolveBase(root: string, base: string, pinned?: string): 
     }
     fail(parsed);
   }
-  const lines = parsed.stdout.toString("utf8").split(/\r?\n/);
-  // --show-prefix writes an empty line at the top level, so the lines are taken by position.
+  const lines = parsed.stdout.toString("utf8").replace(/\r?\n$/, "").split(/\r?\n/);
+  // --show-prefix writes an empty line at the top level, so the lines are taken by position; a
+  // revision that names several commits (a..b, a^!) would shift them, so it is refused.
+  if (lines.length !== 3 + revs.length || lines.slice(3).some((l) => !isCommitId(l))) {
+    throw new GitFailure({ kind: "invalid-base", detail: "base must name one commit, not a range" });
+  }
   const [top = "", prefix = "", shallow = "", head = "", baseCommit = "", pinnedCommit = ""] = lines;
   if (!isCommitId(head) || !isCommitId(baseCommit)) throw new GitFailure({ kind: "failed", detail: "git rev-parse gave no commit" });
   if (pinned && !isCommitId(pinnedCommit)) throw new GitFailure({ kind: "failed", detail: "git rev-parse gave no commit" });
