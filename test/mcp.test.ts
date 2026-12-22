@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { GraphBuilder } from "../src/core/graph.ts";
 import { renderDependencyGraph } from "../src/core/output/graph-view.ts";
 import type { DependencyGraph } from "../src/index.ts";
@@ -460,7 +460,10 @@ describe("stdio entry point", () => {
 
   before(async () => {
     client = new Client({ name: "test", version: "0.0.0" });
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [main, fixture("cycles")], stderr: "pipe" }));
+    // The transport passes only a few variables unless given env; BLUEPRINT_CACHE=off keeps the
+    // fixture free of caches (ADR-0017).
+    const env = { ...getDefaultEnvironment(), BLUEPRINT_CACHE: "off" };
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [main, fixture("cycles")], stderr: "pipe", env }));
   });
   after(async () => {
     await client.close();

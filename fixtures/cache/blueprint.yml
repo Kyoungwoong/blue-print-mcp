@@ -1,0 +1,19 @@
+# Rules for the cache fixture (ADR-0017): the hook report checks them on its second graph.
+version: 1
+
+project:
+  basePackage: com.shop
+
+layers:
+  web:
+    packages: ["..web.."]
+  order:
+    packages: ["..order.."]
+
+rules:
+  - id: order-pure
+    type: layers
+    allow:
+      web: [order]
+      order: []
+    reason: Orders know nothing of the pages.

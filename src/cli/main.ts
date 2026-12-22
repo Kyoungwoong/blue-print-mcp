@@ -4,6 +4,7 @@
 // The root defaults to the current directory. Exit code 0 on success, 1 when nothing was written,
 // 2 on a usage error.
 import { resolve } from "node:path";
+import { openAnalysisCache } from "../cache.ts";
 import { writeBaseline } from "./baseline.ts";
 
 const USAGE = "usage: node dist/cli/main.js baseline [--root DIR]";
@@ -25,7 +26,10 @@ async function main(args: readonly string[]): Promise<number> {
       return 2;
     }
   }
-  const result = await writeBaseline(root);
+  // The analysis cache (ADR-0017) is saved silently: it never changes what is written.
+  const cache = openAnalysisCache(root);
+  const result = await writeBaseline(root, { store: cache });
+  cache.save();
   (result.code === 0 ? process.stdout : process.stderr).write(result.lines.map((l) => `${l}\n`).join(""));
   return result.code;
 }

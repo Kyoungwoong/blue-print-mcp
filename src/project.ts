@@ -9,6 +9,7 @@ import { BASELINE_FILE, type BaselineResult, parseBaseline } from "./core/rules/
 import { type BlueprintResult, parseBlueprint } from "./core/rules/config.ts";
 import { isTestSource, scopeFiles } from "./core/rules/scope.ts";
 import { analyzeJavaSources, type SourceFile } from "./lang/java/analyze.ts";
+import type { FactsStore } from "./lang/java/facts-store.ts";
 
 /** The rule file, at the analysis root (ADR-0009). */
 export const BLUEPRINT_FILE = "blueprint.yml";
@@ -39,6 +40,14 @@ export interface CollectOptions {
   buildOutputDirs?: readonly string[];
 }
 
+export interface AnalysisOptions extends CollectOptions {
+  /**
+   * Facts by content hash (ADR-0017): files found in it are not parsed, the others are put in it.
+   * Without one, every file is parsed and no cache is read or written.
+   */
+  store?: FactsStore;
+}
+
 /** Root-relative "/" paths of the .java files under `root`, sorted. Reads no file contents. */
 export function listJavaFiles(root: string, options: CollectOptions = {}): string[] {
   const excluded = new Set(options.excludeDirs ?? DEFAULT_EXCLUDED_DIRS);
@@ -64,8 +73,10 @@ export function listJavaFiles(root: string, options: CollectOptions = {}): strin
   return files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+const readSource = (root: string, path: string) => readFileSync(join(root, path), "utf8").replace(/^\uFEFF/, "");
+
 function readSources(root: string, paths: readonly string[]): SourceFile[] {
-  return paths.map((path) => ({ path, content: readFileSync(join(root, path), "utf8").replace(/^\uFEFF/, "") }));
+  return paths.map((path) => ({ path, content: readSource(root, path) }));
 }
 
 export function collectJavaSources(root: string, options: CollectOptions = {}): SourceFile[] {
@@ -104,6 +115,32 @@ export function readBaseline(root: string): BaselineResult | undefined {
   return parseBaseline(text.replace(/^\uFEFF/, ""));
 }
 
+/**
+ * What one run reads of a project, each once (ADR-0017 6a): blueprint.yml and the baseline, the
+ * .java files, and their contents as they are first asked for. The hook's report hands it to both
+ * of its analyses, so the second one lists and reads nothing.
+ */
+export interface ProjectFiles {
+  /** Every .java file under the root. */
+  paths: readonly string[];
+  /** The files both architecture tools analyze: blueprint.yml's scope when it is valid, else all. */
+  selected: readonly string[];
+  blueprint?: BlueprintResult | undefined;
+  baseline?: BaselineResult | undefined;
+  /** The root-relative file's content, read on first use (a leading BOM dropped). */
+  read(path: string): string;
+}
+
+export function loadProjectFiles(root: string, options: CollectOptions = {}): ProjectFiles {
+  const contents = new Map<string, string>();
+  const read = (path: string) => {
+    let content = contents.get(path);
+    if (content === undefined) contents.set(path, (content = readSource(root, path)));
+    return content;
+  };
+  return { ...loadScope(root, options), read };
+}
+
 /** blueprint.yml (when there is one) and the .java files both tools analyze: its scope when it is valid, else all. */
 function loadScope(root: string, options: CollectOptions) {
   const path = join(root, BLUEPRINT_FILE);
@@ -132,10 +169,15 @@ const withBlueprint = (graph: DependencyGraph, blueprint: BlueprintResult | unde
   ...(baseline ? { baseline } : {}),
 });
 
-/** The project as both tools see it (ADR-0010): blueprint.yml first, then the files in its scope. */
-export async function analyzeProject(root: string, options: CollectOptions = {}): Promise<ProjectAnalysis> {
-  const { selected, blueprint, baseline } = loadScope(root, options);
-  return withBlueprint(await analyzeJavaSources(readSources(root, selected)), blueprint, baseline);
+const storeOf = (options: AnalysisOptions) => (options.store ? { store: options.store } : {});
+
+/**
+ * The project as both tools see it (ADR-0010): blueprint.yml first, then the files in its scope.
+ * `files`, when given, is what this run already read of the root.
+ */
+export async function analyzeProject(root: string, options: AnalysisOptions = {}, files: ProjectFiles = loadProjectFiles(root, options)): Promise<ProjectAnalysis> {
+  const sources = files.selected.map((path) => ({ path, content: files.read(path) }));
+  return withBlueprint(await analyzeJavaSources(sources, storeOf(options)), files.blueprint, files.baseline);
 }
 
 export interface ImpactAnalysis extends ProjectAnalysis {
@@ -177,13 +219,18 @@ export function pathsInsideRoot(root: string, files: readonly string[]): string[
  * test sources, which are marked so that main code does not see their types, and the changed
  * files classified against it. Paths outside the root are refused before any analysis.
  */
-export async function analyzeImpactProject(root: string, files: readonly string[], options: CollectOptions = {}): Promise<ImpactAnalysis | { outside: string[] }> {
+export async function analyzeImpactProject(
+  root: string,
+  files: readonly string[],
+  options: AnalysisOptions = {},
+  project?: ProjectFiles,
+): Promise<ImpactAnalysis | { outside: string[] }> {
   const given = splitPaths(root, files);
   if (given.outside.length > 0) return { outside: given.outside };
-  const { paths, selected, blueprint, baseline } = loadScope(root, options);
+  const { paths, selected, blueprint, baseline, read } = project ?? loadProjectFiles(root, options);
   const analyzed = [...new Set([...selected, ...paths.filter(isTestSource)])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const sources = readSources(root, analyzed).map((f) => (isTestSource(f.path) ? { ...f, test: true } : f));
-  const graph = await analyzeJavaSources(sources);
+  const sources = analyzed.map((path): SourceFile => (isTestSource(path) ? { path, content: read(path), test: true } : { path, content: read(path) }));
+  const graph = await analyzeJavaSources(sources, storeOf(options));
   const byKey = new Map(analyzed.map((p) => [pathKey(p), p]));
   const changed = given.paths.map((path): ChangedFile => {
     const known = byKey.get(pathKey(path));

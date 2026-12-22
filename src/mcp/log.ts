@@ -1,5 +1,6 @@
-// Formats out-of-band transport errors for stderr: one line each, so a log reader can tell them apart,
-// and bounded, so one huge message cannot flood the log. It never throws: it runs inside onerror.
+// Formats errors that have no reply to go into (transport errors, a cache that cannot be written)
+// for stderr: one line each, so a log reader can tell them apart, and bounded, so one huge message
+// cannot flood the log. It never throws: it runs inside onerror.
 
 const MAX_MESSAGE = 1000;
 
@@ -17,6 +18,11 @@ function describe(error: unknown): string {
 }
 
 export function transportErrorLine(error: unknown): string {
+  return errorLine("transport error", error);
+}
+
+/** "blue-print-mcp: <what>: <the error's message>", one bounded line. */
+export function errorLine(what: string, error: unknown): string {
   let text: string;
   try {
     text = describe(error).replace(/\s+/g, " ").trim() || "(empty error)";
@@ -28,5 +34,5 @@ export function transportErrorLine(error: unknown): string {
     const end = /[\uD800-\uDBFF]/.test(text[MAX_MESSAGE - 1]!) ? MAX_MESSAGE - 1 : MAX_MESSAGE;
     text = `${text.slice(0, end)}…(${text.length} chars)`;
   }
-  return `blue-print-mcp: transport error: ${text}\n`;
+  return `blue-print-mcp: ${what}: ${text}\n`;
 }

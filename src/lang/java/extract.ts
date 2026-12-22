@@ -143,6 +143,9 @@ export interface JavaTopLevelType {
   declarations: JavaTypeDeclaration[];
 }
 
+/** This module's own file: part of the analysis cache's fingerprint (ADR-0017). */
+export const EXTRACT_MODULE = import.meta.url;
+
 export interface JavaFileFacts {
   packageName: string;
   imports: JavaImport[];
