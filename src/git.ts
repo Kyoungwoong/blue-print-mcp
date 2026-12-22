@@ -107,7 +107,11 @@ function run(dir: string, args: readonly string[], input?: string): Promise<RunR
     const child = spawn("git", argv, { cwd: SAFE_CWD, env: gitEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
-    const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, TIMEOUT_MS);
     child.stdout.on("data", (c: Buffer) => out.push(c));
     child.stderr.on("data", (c: Buffer) => err.push(c));
     child.on("error", (error) => {
@@ -116,7 +120,8 @@ function run(dir: string, args: readonly string[], input?: string): Promise<RunR
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      if (signal) return reject(new GitFailure({ kind: "failed", detail: `git ${args[0]} did not finish within ${TIMEOUT_MS / 1000} s` }));
+      if (timedOut) return reject(new GitFailure({ kind: "failed", detail: `git ${args[0]} did not finish within ${TIMEOUT_MS / 1000} s` }));
+      if (signal) return reject(new GitFailure({ kind: "failed", detail: `git ${args[0]} was ended by ${signal}` }));
       resolve({ code: code ?? 1, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString("utf8") });
     });
     child.stdin.on("error", () => {}); // a git that exits early closes its stdin; the exit code tells why
@@ -182,7 +187,7 @@ export async function resolveBase(root: string, base: string, pinned?: string): 
     const said = firstLine(parsed.stderr);
     if (said.includes("'HEAD^{commit}'")) throw new GitFailure({ kind: "no-head", detail: said });
     if (pinned && said.includes(`'${pinned}^{commit}'`)) throw new GitFailure({ kind: "unknown-commit", detail: said });
-    if (said.includes(`'${base}^{commit}'`) || /unknown revision|bad revision|needed a single revision/.test(said)) {
+    if (said.includes(`'${base}^{commit}'`) || /unknown revision|bad revision|needed a single revision|expected commit type|path '.*' (does not exist|exists on disk)/.test(parsed.stderr)) {
       throw new GitFailure({ kind: "unknown-base", detail: said });
     }
     fail(parsed);
@@ -226,7 +231,8 @@ export interface TreeFile {
 /** Every entry of the commit's tree under the analysis root (ls-tree -r: no directories). */
 export async function listTree(resolved: ResolvedBase): Promise<TreeFile[]> {
   const listed = await run(resolved.top, ["ls-tree", "-r", "-z", resolved.commit, "--", resolved.prefix === "" ? "." : resolved.prefix]);
-  if (listed.code !== 0) fail(listed);
+  // The commit is known to exist, so a tree git cannot read is one a partial clone left out.
+  if (listed.code !== 0) fail(listed, /not a tree object|could not read/i.test(listed.stderr) ? "missing-object" : "failed");
   const files: TreeFile[] = [];
   for (const record of listed.stdout.toString("utf8").split("\0")) {
     if (record === "") continue;

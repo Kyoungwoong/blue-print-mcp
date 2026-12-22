@@ -328,6 +328,38 @@ describe("git failures", () => {
     assert.equal(failure(await compareWithBase(shallow, "origin/trunk")).kind, "shallow");
   });
 
+  test("a base that names a tree or a directory names no commit", async () => {
+    const repo = newRepo();
+    write(repo, `${J}/app/A.java`, "package com.shop.app;\npublic class A {}\n");
+    commit(repo, "one");
+    assert.equal(failure(await compareWithBase(repo, "trunk^{tree}")).kind, "unknown-base");
+    assert.equal(failure(await compareWithBase(repo, "trunk:src")).kind, "unknown-base");
+  });
+
+  test("a partial clone without the base's objects: nothing is fetched, and the advised command works", async () => {
+    const repo = newRepo();
+    git(repo, "config", "uploadpack.allowFilter", "true");
+    write(repo, `${J}/app/A.java`, "package com.shop.app;\npublic class A {}\n");
+    commit(repo, "one");
+    git(repo, "switch", "-q", "-c", "work");
+    write(repo, `${J}/app/A.java`, "package com.shop.app;\npublic class A {\n  int x;\n}\n");
+    commit(repo, "two");
+    const url = `file:///${repo.replace(/\\/g, "/").replace(/^\//, "")}`;
+    // Without the base's file contents, and without its directory listings either.
+    for (const filter of ["blob:none", "tree:0"]) {
+      const partial = mkdtempSync(join(tmpdir(), "bp-compare-partial-"));
+      made.push(partial);
+      const cloned = spawnSync("git", ["clone", "-q", `--filter=${filter}`, "-b", "work", url, partial], { encoding: "utf8", env: cleanEnv() });
+      assert.equal(cloned.status, 0, cloned.stderr);
+      const error = failure(await compareWithBase(partial, "origin/trunk"));
+      assert.equal(error.kind, "missing-object", filter);
+      const advised = /git (fetch [^,;()]*origin)/.exec(renderGitError(error, "origin/trunk").text)?.[1];
+      assert.ok(advised, "the error names a command");
+      git(partial, ...advised.split(" "));
+      assert.equal(ok(await compareWithBase(partial, "origin/trunk")).changedFiles, 1, filter);
+    }
+  });
+
   test("every failure says what to do, and none is a plain parameter error but a bad base", () => {
     for (const kind of ["no-git", "old-git", "not-repository", "unsafe-repository", "no-head", "unknown-commit", "shallow", "unrelated", "missing-object", "failed"] as const) {
       const out = renderGitError({ kind, detail: "said" }, "main");

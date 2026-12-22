@@ -239,7 +239,7 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
     }
   }
 
-  // Dependencies between packages: new, gone, and changed type dependencies inside the ones both have.
+  // Dependencies between packages: new and gone. The ones both points have come after the types.
   const pairWanted = (c: { from: string; to: string }) => wanted(c.from) || wanted(c.to);
   const added = comparison.namespaces.added.filter(pairWanted);
   const removed = comparison.namespaces.removed.filter(pairWanted);
@@ -378,8 +378,9 @@ export function renderGitError(error: { kind: GitErrorKindName; detail: string }
     case "missing-object":
       return renderError({
         kind: "missing-object",
-        message: "a file of the base commit is not in this partial clone, and the comparison does not fetch it.",
-        next: `Tell the user to fetch the base's objects (for example git fetch of ${quote(base)}), then call again.`,
+        message: "part of the base commit is not in this partial clone, and the comparison does not fetch it.",
+        // A plain fetch has nothing to get (the commit is here), and the clone's filter would leave the objects out again.
+        next: "Tell the user to run git fetch --refetch --no-filter origin (or their remote's name; it downloads the whole history without the clone's filter, a plain git fetch does not help), then call again.",
         details: [said],
       });
     default:
