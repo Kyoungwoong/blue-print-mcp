@@ -254,11 +254,12 @@ function unmatchedGroup(selectors: readonly UnmatchedSelector[], outOfScope: num
   const why = outOfScope > 0 ? "renamed or mistyped, or basePackage if it leaves the package out" : "renamed or mistyped";
   return {
     name: "unmatched selectors",
-    // Both readings are said: an agent must not drop a layer declared ahead of its code (ADR-0021).
+    // Both readings are said (ADR-0021). "Leave it if the package is yet to be written" was not enough:
+    // two of three agents found no sign of such a plan in the code and deleted the layer.
     head:
       selectors.length === 1
-        ? `unmatched selectors: 1 selector in ${FILE} matches no class${where}, so the rules that use it check nothing there. Fix its patterns if a package was ${why}; leave it if the package is yet to be written.`
-        : `unmatched selectors: ${selectors.length} selectors in ${FILE} match no class${where}, so the rules that use them check nothing there. Fix their patterns if a package was ${why}; leave them if the packages are yet to be written.`,
+        ? `unmatched selectors: 1 selector in ${FILE} matches no class${where}, so the rules that use it check nothing there. Fix its patterns if a package was ${why}. Otherwise do not delete it but ask the user: it may be for a package yet to be written, and the rules that use it report nothing for it until then.`
+        : `unmatched selectors: ${selectors.length} selectors in ${FILE} match no class${where}, so the rules that use them check nothing there. Fix their patterns if a package was ${why}. Otherwise do not delete them but ask the user: they may be for packages yet to be written, and the rules that use them report nothing for them until then.`,
     sections: [
       {
         head: `${FILE} selectors that matched no class`,
