@@ -251,7 +251,7 @@ const selectorText = ({ selector }: UnmatchedSelector) =>
 function unmatchedGroup(selectors: readonly UnmatchedSelector[], outOfScope: number): OutputGroup {
   // A package outside basePackage is there, but its classes are not judged: say where none matched.
   const where = outOfScope > 0 ? " inside basePackage" : "";
-  const why = outOfScope > 0 ? "renamed or mistyped, or if it lies outside basePackage" : "renamed or mistyped";
+  const why = outOfScope > 0 ? "renamed or mistyped, or basePackage if it leaves the package out" : "renamed or mistyped";
   return {
     name: "unmatched selectors",
     // Both readings are said: an agent must not drop a layer declared ahead of its code (ADR-0021).

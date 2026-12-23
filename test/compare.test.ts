@@ -365,6 +365,12 @@ describe("compareWithBase", () => {
     const { baseGraph, currentGraph, comparison, ...subject } = ok(await compareWithBase(repo, "HEAD"));
     assert.ok(!("unavailable" in comparison.violations), JSON.stringify(comparison.violations));
     assert.match(renderComparison(subject, baseGraph, currentGraph, comparison).text, /no architectural change \(types, package dependencies and violations are the same\)\./);
+
+    // Left-out files do not excuse a basePackage that holds no class there either.
+    write(repo, "blueprint.yml", BLUEPRINT.replace("com.shop", "com.shpo"));
+    const typo = ok(await compareWithBase(repo, "HEAD")).comparison.violations;
+    assert.ok("unavailable" in typo && typo.unavailable === "current", JSON.stringify(typo));
+    assert.match(typo.problem ?? "", /^"com\.shpo" holds none of the 1 source type,/);
   });
 });
 

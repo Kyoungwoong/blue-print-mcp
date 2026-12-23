@@ -111,8 +111,8 @@ export type RuleCheck = { ok: true; report: RuleReport } | { ok: false; problems
 export interface CheckOptions {
   /**
    * Do not call a basePackage that holds no source type a problem. For a comparison (ADR-0018,
-   * ADR-0021): at the base the package may not have existed yet, and at either point its classes may
-   * sit in a submodule, which is not compared.
+   * ADR-0021): at the base the package may not have existed yet, and now all its classes may sit in
+   * a submodule, which is not compared.
    */
   allowEmptyBasePackage?: boolean;
 }

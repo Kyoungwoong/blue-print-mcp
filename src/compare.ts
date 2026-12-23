@@ -100,10 +100,13 @@ export async function compareWithBase(root: string, base: string, options: Compa
     let currentCheck: RuleCheck | undefined;
     let baseCheck: RuleCheck | undefined;
     if (current.blueprint) {
-      // The classes of basePackage may all sit in a submodule left out above. That is no problem in
-      // blueprint.yml: detect_architecture_violation, which sees them, reports a real one (ADR-0021).
-      const leftOut = current.selected.length < whole.selected.length;
-      currentCheck = blueprint ? checkRules(currentGraph, blueprint, { allowEmptyBasePackage: leftOut }) : { ok: false, problems: current.blueprint.ok ? [] : current.blueprint.problems };
+      currentCheck = blueprint ? checkRules(currentGraph, blueprint) : { ok: false, problems: current.blueprint.ok ? [] : current.blueprint.problems };
+      // The classes of basePackage may all sit in a submodule left out above, which is no problem in
+      // blueprint.yml (ADR-0021). The whole project tells: if the rules apply to it, that was why.
+      if (blueprint && !currentCheck.ok && current.selected.length < whole.selected.length) {
+        const { graph: wholeGraph } = await analyzeProject(root, options, whole);
+        if (checkRules(wholeGraph, blueprint).ok) currentCheck = checkRules(currentGraph, blueprint, { allowEmptyBasePackage: true });
+      }
       // As with the scope, an empty basePackage is no problem at the base: it may not have existed yet (ADR-0021).
       if (blueprint) baseCheck = checkRules(baseGraph, blueprint, { allowEmptyBasePackage: true });
     }

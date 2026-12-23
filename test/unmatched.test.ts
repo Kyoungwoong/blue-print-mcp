@@ -166,7 +166,7 @@ describe("unmatched selectors in detect_architecture_violation (ADR-0021)", () =
     assert.ok(
       text.includes(
         "## unmatched selectors: 4 selectors in blueprint.yml match no class inside basePackage, so the rules that use them check nothing there. " +
-          "Fix their patterns if a package was renamed or mistyped, or if it lies outside basePackage; leave them if the packages are yet to be written.",
+          "Fix their patterns if a package was renamed or mistyped, or basePackage if it leaves the package out; leave them if the packages are yet to be written.",
       ),
       text,
     );
@@ -226,6 +226,8 @@ describe("unmatched selectors elsewhere (ADR-0021)", () => {
     ]);
     const correct = await writeBaseline(project(RULES));
     assert.equal(correct.lines.length, 2);
+    const outside = await writeBaseline(project(edited(["basePackage: com.shop", "basePackage: com.shop.order.service"], OFF)));
+    assert.match(outside.lines[2]!, /^4 selectors in blueprint\.yml match no class inside basePackage: layer "presentation" \(line 5\), layer "domain" \(line 7\), layer "infrastructure" \(line 8\) and 1 more\. Their rules/);
   });
 
   test("the hook says nothing about them", async () => {
