@@ -2,6 +2,7 @@
 // they take part in. Works on the language-neutral graph (ADR-0006); "package" means namespace.
 import { type Cycle, namespaceCycles, namespaceGraph, typeCycles } from "../cycles.ts";
 import type { Dependency, DependencyGraph, Diagnostic } from "../graph.ts";
+import { isTestSource } from "../rules/scope.ts";
 import {
   byList,
   byString,
@@ -284,11 +285,14 @@ function build(graph: DependencyGraph, q: EffectiveQuery, note: string | undefin
     }
   }
 
+  // Without blueprint.yml's scope the whole root is analyzed, tests included: their dependencies
+  // count in the packages and cycles below, so the scale says how many types they are (ADR-0019).
+  const testTypes = graph.nodes.filter((n) => n.origin === "source" && isTestSource(n.file ?? "")).length;
   const crossEdges = view.edges.reduce((n, e) => n + e.typeEdges, 0);
   const summary: OutputDocument["summary"] = {
     scale:
       `Dependency graph: ${plural(graph.stats.files, "file")}, ${plural(graph.stats.sourceTypes, "source type")} ` +
-      `in ${plural(view.namespaces.length, "package")}, ${plural(crossEdges, "type edge")} between packages, ` +
+      `${testTypes > 0 ? `(${testTypes} in test code) ` : ""}in ${plural(view.namespaces.length, "package")}, ${plural(crossEdges, "type edge")} between packages, ` +
       `${plural(allPackageCycles.length, "package cycle")}, ${plural(allTypeCycles.length, "type cycle")}.`,
   };
   const incomplete = [incompleteness(graph), note].filter(Boolean).join(" ");
