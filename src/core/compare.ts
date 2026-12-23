@@ -2,8 +2,8 @@
 // namespaces with the type dependencies behind them, and rule violations by the baseline's keys
 // (ADR-0016). Pure and language-neutral: it compares two graphs and two rule checks.
 import type { Dependency, DependencyGraph, TypeNode } from "./graph.ts";
-import { applyBaseline, type BaselineApplication, entriesOf } from "./rules/baseline.ts";
-import type { RuleCheck, RuleReport } from "./rules/engine.ts";
+import { applyBaseline, type BaselineApplication, entriesOf, entryKey } from "./rules/baseline.ts";
+import type { RuleCheck, RuleReport, Violation } from "./rules/engine.ts";
 
 const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -30,6 +30,8 @@ export type ViolationComparison =
       report: RuleReport;
       /** The current violations against the base's keys: `fresh` are new, `stale` the keys gone. */
       applied: BaselineApplication;
+      /** The base's violations none of whose keys is left. A cycle that only shrank is not here, though some of its keys are gone. */
+      gone: Violation[];
     }
   | { unavailable: "no-rules" | "current" | "base"; problem?: string };
 
@@ -58,6 +60,13 @@ function namespaceDependencies(graph: DependencyGraph): Map<string, { from: stri
 
 const ranked = (deps: Iterable<Dependency>) => [...deps].sort((a, b) => b.count - a.count || byString(a.from, b.from) || byString(a.to, b.to));
 const byPair = (a: { from: string; to: string }, b: { from: string; to: string }) => byString(a.from, b.from) || byString(a.to, b.to);
+
+/** The current violations against the base's keys, and the base's violations gone whole. */
+function compareViolations(base: RuleReport, current: RuleReport): ViolationComparison {
+  const applied = applyBaseline(current, base.violations.flatMap(entriesOf));
+  const stale = new Set(applied.stale.map(entryKey));
+  return { report: current, applied, gone: base.violations.filter((v) => entriesOf(v).every((e) => stale.has(entryKey(e)))) };
+}
 
 /**
  * The change from `base` to `current`. Violations are compared only when both checks ran: the
@@ -92,7 +101,7 @@ export function compareArchitecture(base: DependencyGraph, current: DependencyGr
   if (!currentCheck) violations = { unavailable: "no-rules" };
   else if (!currentCheck.ok) violations = { unavailable: "current", ...(currentCheck.problems[0] ? { problem: currentCheck.problems[0].message } : {}) };
   else if (!baseCheck || !baseCheck.ok) violations = { unavailable: "base", ...(baseCheck && !baseCheck.ok && baseCheck.problems[0] ? { problem: baseCheck.problems[0].message } : {}) };
-  else violations = { report: currentCheck.report, applied: applyBaseline(currentCheck.report, baseCheck.report.violations.flatMap(entriesOf)) };
+  else violations = compareViolations(baseCheck.report, currentCheck.report);
 
   return {
     types,

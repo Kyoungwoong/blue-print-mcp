@@ -160,7 +160,7 @@ describe("compareWithBase", () => {
     assert.equal(out.ok, true);
     const first = out.text.split("\n")[0]!;
     assert.match(first, new RegExp(`^Compared with "trunk" \\(merge base ${s.forked.slice(0, 7)}\\) -> working tree: 4 source files changed;`));
-    assert.match(first, /violations \+1 new, 1 gone entry; package dependencies \+1 -1 \(1 changed inside\); types \+2 -1\./);
+    assert.match(first, /violations \+1 new, 1 gone entry, 0 already at the base; package dependencies \+1 -1 \(1 changed inside\); types \+2 -1\./);
     // ADR-0018: violations, package dependencies, types, then the counts inside package dependencies both points have.
     const order = ["## New: ", "## Gone: 1 violation entry", "## New package dependencies: 1.", "## Gone package dependencies: 1.", "## New types: 2.", "## Gone types: 1", "## Package dependencies both points have"];
     const at = order.map((h) => out.text.indexOf(h));
@@ -174,10 +174,17 @@ describe("compareWithBase", () => {
     const r = ok(await compareWithBase(s.root, "trunk"));
     const { baseGraph, currentGraph, comparison, ...subject } = r;
     const out = renderComparison(subject, baseGraph, currentGraph, comparison, { query: { namespaces: ["com.shop.util"], section: "dependencies" } });
-    assert.match(out.text.split("\n")[0]!, /violations \+0 new, 0 gone entries; package dependencies \+0 -1; types \+0 -0\. Scope: namespaces=\["com\.shop\.util"\] section="dependencies"\./);
+    assert.match(out.text.split("\n")[0]!, /violations \+0 new, 0 gone entries, 0 already at the base; package dependencies \+0 -1; types \+0 -0\. Scope: namespaces=\["com\.shop\.util"\] section="dependencies"\./);
     assert.ok(!out.text.includes("## New types"));
     const unknown = renderComparison(subject, baseGraph, currentGraph, comparison, { query: { namespaces: ["com.shop.nowhere"] } });
     assert.equal(unknown.ok, false);
+  });
+
+  test("a long base name does not push the scope out of the first line", async () => {
+    const r = ok(await compareWithBase(s.root, "trunk"));
+    const { baseGraph, currentGraph, comparison, ...subject } = r;
+    const out = renderComparison({ ...subject, base: `feature/${"long-name-".repeat(15)}` }, baseGraph, currentGraph, comparison, { query: { section: "types" } });
+    assert.match(out.text.split("\n")[0]!, new RegExp(`^Compared with "feature/long-name-.*…" \\(merge base ${s.forked.slice(0, 7)}\\).* Scope: section="types"\\.$`));
   });
 
   test("a type that exists only at the base still counts as a known namespace", async () => {
@@ -242,6 +249,40 @@ describe("compareWithBase", () => {
     const out = renderComparison(subject, baseGraph, currentGraph, comparison);
     assert.match(out.text, /no architectural change/);
     assert.match(out.text, /blueprint\.yml differs at the base; both points were judged by the current one\./);
+  });
+
+  test("the first line says how many violations the gone entries were, and how many were there before", async () => {
+    // Three packages in one cycle (domain <-> app <-> infra), and Util -> Repo, which nobody touches.
+    const repo = newRepo();
+    write(repo, "blueprint.yml", `${BLUEPRINT}  - id: no-package-cycles\n    type: no-cycles\n    level: package\n`);
+    const source = (path: string, name: string, uses: string[]) =>
+      write(repo, `${J}/${path}/${name}.java`, `package com.shop.${path};\n${uses.map((u) => `import com.shop.${u};\n`).join("")}public class ${name} {\n${uses.map((u, i) => `  ${u.split(".").pop()} f${i};\n`).join("")}}\n`);
+    source("domain", "Order", ["app.OrderService"]);
+    source("app", "OrderService", ["domain.Order", "infra.Repo"]);
+    source("infra", "Repo", ["app.OrderService"]);
+    source("util", "Util", ["infra.Repo"]);
+    commit(repo, "base");
+    const firstLine = async (query: { namespaces?: string[] } = {}) => {
+      const r = ok(await compareWithBase(repo, "trunk"));
+      const { baseGraph, currentGraph, comparison, ...subject } = r;
+      const out = renderComparison(subject, baseGraph, currentGraph, comparison, { query });
+      return { first: out.text.split("\n")[0]!, text: out.text };
+    };
+    // Order -> OrderService, OrderService -> Repo, Repo -> OrderService and Util -> Repo break layer-direction; the cycle is one more.
+    assert.match((await firstLine()).first, /no architectural change \(types, package dependencies and violations are the same; 5 violations already at the base\)\./);
+
+    // The cycle only shrinks (infra no longer uses app): its two entries on infra go, the violation stays.
+    source("infra", "Repo", []);
+    const shrunk = await firstLine();
+    // Repo -> OrderService is fixed as a whole, so three entries are gone but only one violation.
+    assert.match(shrunk.first, /violations \+0 new, 3 gone entries \(1 violation\), 4 already at the base;/);
+    assert.match(shrunk.text, /## Gone: 3 violation entries of the base no longer violated \(1 violation; a cycle has an entry for each dependency in it\)/);
+
+    // Now the cycle is gone too: its four entries are one violation.
+    source("domain", "Order", []);
+    assert.match((await firstLine()).first, /violations \+0 new, 6 gone entries \(3 violations\), 2 already at the base;/);
+    // Narrowed: Util -> Repo and OrderService -> Repo touch infra; of the gone ones, Repo -> OrderService and the cycle.
+    assert.match((await firstLine({ namespaces: ["com.shop.infra"] })).first, /violations \+0 new, 3 gone entries \(2 violations\), 2 already at the base;/);
   });
 
   test("when the current rules cannot be applied at the base, violations are not compared but the rest is", async () => {
@@ -482,7 +523,9 @@ describe("compare_architecture over MCP", () => {
     const second = await client.callTool({ name: "compare_architecture", arguments: { base: "trunk", cursor } });
     assert.ok(!second.isError, textOf(second));
     assert.deepEqual(seen, [undefined, s.forked]);
-    assert.match(textOf(second).split("\n")[0]!, new RegExp(`at the cursor's commit ${s.forked.slice(0, 7)} \\(the merge base is now [0-9a-f]{7}; call again without cursor`));
+    assert.match(textOf(second).split("\n")[0]!, new RegExp(`at the cursor's commit ${s.forked.slice(0, 7)} \\(merge base now [0-9a-f]{7}\\)`));
+    // The first line has a 300-character limit: 62 new types and 1 gone, and the scope at the end is still whole.
+    assert.match(textOf(second).split("\n")[0]!, /Showing items \d+-\d+ of 63\. Scope: section="types"\.$/);
 
     const other = await client.callTool({ name: "compare_architecture", arguments: { base: "work", cursor } });
     assert.equal(other.isError, true);
