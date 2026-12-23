@@ -154,7 +154,7 @@ describe("violation view: order, heads and hints", () => {
       "## unassigned-class [warning] layer: 1 class in no layer (2 of 3 assigned).",
       "## unassigned-class [warning] module: 1 class in no module (2 of 3 assigned).",
       // The notices about the rule file follow the violations: LAYERS has a layer without classes here.
-      "## unmatched selectors: 1 selector in blueprint.yml matches no class, so the rules that use it check nothing there. Fix its patterns if a package was renamed or mistyped; leave it if the package is yet to be written.",
+      "## unmatched selectors: 1 selector in blueprint.yml matches no class, so the rules that use it check nothing there. Fix its patterns if a package was renamed or mistyped. Otherwise do not delete it but ask the user: it may be for a package yet to be written, and it changes no result until then.",
     ]);
     assert.equal(
       renderViolations(g, b).text.split("\n")[0],
