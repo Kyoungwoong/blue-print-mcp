@@ -4,7 +4,7 @@
 // it takes the comparison and the two graphs.
 import type { ArchitectureComparison, NamespaceChange } from "../compare.ts";
 import type { DependencyGraph, TypeNode } from "../graph.ts";
-import { describeEntry, type BaselineEntry } from "../rules/baseline.ts";
+import { type BaselineEntry, describeEntry, entriesOf, entryKey } from "../rules/baseline.ts";
 import type { Violation } from "../rules/engine.ts";
 import {
   byList,
@@ -69,6 +69,8 @@ export const MAX_BASE_LENGTH = 200;
 /** Type dependencies shown under one package dependency (ADR-0018: "근거 타입 의존 최대 3개"). */
 const SHOWN_DEPENDENCIES = 3;
 const SHORT_COMMIT = 7;
+/** Longest base name in the first line; the commit beside it says which one it is. */
+const SHOWN_BASE = 40;
 const COMMIT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const short = (commit: string) => commit.slice(0, SHORT_COMMIT);
 
@@ -213,6 +215,8 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
   // Violations: the base's keys act as a baseline for the current violations (ADR-0018).
   let newViolations = 0;
   let goneEntries = 0;
+  let goneViolations = 0;
+  let already = 0;
   if ("applied" in v) {
     const inNamespaces = (x: Violation) =>
       x.kind === "unassigned" ? wanted(x.namespace) : x.kind === "cycle" ? x.namespaces.some(wanted) : wanted(namespaceOf.get(x.from) ?? "") || wanted(namespaceOf.get(x.to) ?? "");
@@ -220,6 +224,9 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
     const stale = v.applied.stale.filter((e) => q.namespaces.length === 0 || entryNamespaces(e, namespaceOf).some(wanted));
     newViolations = fresh.length;
     goneEntries = stale.length;
+    const shown = new Set(stale.map(entryKey));
+    goneViolations = v.gone.filter((x) => entriesOf(x).some((e) => shown.has(entryKey(e)))).length;
+    already = v.applied.frozen.filter(inNamespaces).length;
     if (show_("violations")) {
       const marks: BaselineMarks = { frozen: () => false, newEdge: v.applied.isNewEdge, since: "the base" };
       for (const { group } of ruleGroups(current, v.report, fresh, marks)) {
@@ -231,7 +238,7 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
         const narrow = narrowTo("violations");
         groups.push({
           name: "gone violations",
-          head: `Gone: ${plural(stale.length, "violation entry", "violation entries")} of the base no longer violated (fixed, or the code moved).`,
+          head: `Gone: ${plural(stale.length, "violation entry", "violation entries")} of the base no longer violated ${goneViolations === stale.length ? "" : `(${plural(goneViolations, "violation")}; a cycle has an entry for each dependency in it) `}(fixed, or the code moved).`,
           ...(narrow ? { narrow } : {}),
           sections: sections.map(([rule, entries]) => ({ head: `${rule}: ${plural(entries.length, "entry", "entries")}`, items: entries.map((e) => ({ label: describeEntry(e) })) })),
         });
@@ -275,19 +282,24 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
     });
   }
 
+  // The first line is cut at LIMITS.firstLine, and the page and scope come last in it: a long base name is shortened here.
+  const named = quote(clip(subject.base, SHOWN_BASE));
   const target =
     subject.moved !== undefined
-      ? `${quote(subject.base)} at the cursor's commit ${short(subject.commit)} (the merge base is now ${subject.moved === "none" ? "gone" : short(subject.moved)}; call again without cursor for it)`
+      ? `${named} at the cursor's commit ${short(subject.commit)} (merge base now ${subject.moved === "none" ? "gone" : short(subject.moved)})`
       : subject.commit === subject.baseCommit
-        ? `${quote(subject.base)} (${short(subject.commit)})`
-        : `${quote(subject.base)} (merge base ${short(subject.commit)}${subject.mergeBases > 1 ? `, the first of ${subject.mergeBases} git lists` : ""})`;
-  const violationsPart = "applied" in v ? `violations +${newViolations} new, ${goneEntries} gone ${goneEntries === 1 ? "entry" : "entries"}` : "violations not compared";
+        ? `${named} (${short(subject.commit)})`
+        : `${named} (merge base ${short(subject.commit)}${subject.mergeBases > 1 ? `, the first of ${subject.mergeBases} git lists` : ""})`;
+  // Entries and violations differ only for cycles; both are said when they do, so entries are not taken for violations.
+  const goneAs = goneViolations === goneEntries ? "" : ` (${plural(goneViolations, "violation")})`;
+  const violationsPart =
+    "applied" in v ? `violations +${newViolations} new, ${goneEntries} gone ${goneEntries === 1 ? "entry" : "entries"}${goneAs}, ${already} already at the base` : "violations not compared";
   const unchanged = newViolations + goneEntries + added.length + removed.length + shifted.length + newTypes.length + goneTypes.length === 0;
   const summary: OutputDocument["summary"] = {
     scale:
       `Compared with ${target} -> working tree: ${plural(subject.changedFiles, "source file")} changed; ` +
       (unchanged && "applied" in v
-        ? "no architectural change (types, package dependencies and violations are the same)."
+        ? `no architectural change (types, package dependencies and violations are the same${already > 0 ? `; ${plural(already, "violation")} already at the base` : ""}).`
         : `${violationsPart}; package dependencies +${added.length} -${removed.length}` +
           `${shifted.length > 0 ? ` (${shifted.length} changed inside)` : ""}; types +${newTypes.length} -${goneTypes.length}.`),
   };
