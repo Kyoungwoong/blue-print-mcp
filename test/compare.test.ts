@@ -304,6 +304,26 @@ describe("compareWithBase", () => {
     assert.match(out.text, /cannot be applied at the base: /);
   });
 
+  test("a basePackage whose first classes the branch adds is no problem at the base; one without classes now is (ADR-0021)", async () => {
+    const repo = newRepo();
+    write(repo, "blueprint.yml", BLUEPRINT);
+    write(repo, "src/main/java/com/old/Thing.java", "package com.old;\npublic class Thing {}\n");
+    commit(repo, "base");
+    write(repo, `${J}/app/OrderService.java`, "package com.shop.app;\npublic class OrderService {}\n");
+    write(repo, `${J}/domain/Order.java`, "package com.shop.domain;\nimport com.shop.app.OrderService;\npublic class Order {\n  OrderService service;\n}\n");
+    const firstLine = async () => {
+      const r = ok(await compareWithBase(repo, "trunk"));
+      const { baseGraph, currentGraph, comparison, ...subject } = r;
+      return { violations: comparison.violations, first: renderComparison(subject, baseGraph, currentGraph, comparison).text.split("\n")[0]! };
+    };
+    assert.match((await firstLine()).first, /violations \+1 new, 0 gone entries, 0 already at the base;/);
+
+    write(repo, "blueprint.yml", BLUEPRINT.replace("com.shop", "com.shpo"));
+    const typo = await firstLine();
+    assert.ok("unavailable" in typo.violations && typo.violations.unavailable === "current");
+    assert.match(typo.first, /violations not compared;/);
+  });
+
   test("without a usable blueprint.yml the base takes every .java file too", async () => {
     const repo = newRepo();
     write(repo, "blueprint.yml", "version: 1\nproject:\n  sourceRoots: [nowhere]\n");
@@ -328,6 +348,29 @@ describe("compareWithBase", () => {
     const r = ok(await compareWithBase(repo, "HEAD"));
     assert.deepEqual(ids(r.comparison.types.added), []);
     assert.equal(r.changedFiles, 0);
+  });
+
+  test("a basePackage whose classes all sit in a submodule is no problem in blueprint.yml (ADR-0021)", async () => {
+    const repo = newRepo();
+    write(repo, "blueprint.yml", BLUEPRINT);
+    write(repo, "src/main/java/com/tool/Tool.java", "package com.tool;\npublic class Tool {}\n");
+    commit(repo, "base");
+    git(repo, "update-index", "--add", "--cacheinfo", `160000,${git(repo, "rev-parse", "HEAD")},lib`);
+    git(repo, "commit", "-q", "-m", "submodule");
+    // Not checked out: nothing is left out of the comparison, so a basePackage without classes is a problem.
+    const missing = ok(await compareWithBase(repo, "HEAD")).comparison.violations;
+    assert.ok("unavailable" in missing && missing.unavailable === "current");
+
+    write(repo, `lib/${J}/domain/Order.java`, "package com.shop.domain;\npublic class Order {}\n");
+    const { baseGraph, currentGraph, comparison, ...subject } = ok(await compareWithBase(repo, "HEAD"));
+    assert.ok(!("unavailable" in comparison.violations), JSON.stringify(comparison.violations));
+    assert.match(renderComparison(subject, baseGraph, currentGraph, comparison).text, /no architectural change \(types, package dependencies and violations are the same\)\./);
+
+    // Left-out files do not excuse a basePackage that holds no class there either.
+    write(repo, "blueprint.yml", BLUEPRINT.replace("com.shop", "com.shpo"));
+    const typo = ok(await compareWithBase(repo, "HEAD")).comparison.violations;
+    assert.ok("unavailable" in typo && typo.unavailable === "current", JSON.stringify(typo));
+    assert.match(typo.problem ?? "", /^"com\.shpo" holds none of the 1 source type,/);
   });
 });
 

@@ -1,0 +1,11 @@
+version: 1
+project:
+  basePackage: com.shop
+layers:
+  presentation: { packages: ["..controller.."] }
+  application: { packages: ["..service.."] }
+  domain: { packages: ["..domain.."] }
+  infrastructure: { packages: ["..repository.."] }
+rules:
+  - { id: dir, type: layers, allow: { presentation: [application], application: [domain, infrastructure], infrastructure: [domain] } }
+  - { id: pure, type: forbidden, from: { packages: ["..domain.."] }, to: { packages: ["org.springframework.."] } }

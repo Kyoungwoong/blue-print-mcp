@@ -77,7 +77,8 @@ export async function compareWithBase(root: string, base: string, options: Compa
     const resolved = await resolveBase(root, base, options.commit);
     const tree = await listTree(resolved);
     const submodules = tree.filter((f) => f.kind === "submodule").map((f) => f.path);
-    const current = withoutSubmodules(loadProjectFiles(root, options), submodules);
+    const whole = loadProjectFiles(root, options);
+    const current = withoutSubmodules(whole, submodules);
 
     // Whether the scope applies is the current side's call (ADR-0018): at the base it only filters.
     const blueprint = current.blueprint?.ok ? current.blueprint.blueprint : undefined;
@@ -100,7 +101,14 @@ export async function compareWithBase(root: string, base: string, options: Compa
     let baseCheck: RuleCheck | undefined;
     if (current.blueprint) {
       currentCheck = blueprint ? checkRules(currentGraph, blueprint) : { ok: false, problems: current.blueprint.ok ? [] : current.blueprint.problems };
-      if (blueprint) baseCheck = checkRules(baseGraph, blueprint);
+      // The classes of basePackage may all sit in a submodule left out above, which is no problem in
+      // blueprint.yml (ADR-0021). The whole project tells: if the rules apply to it, that was why.
+      if (blueprint && !currentCheck.ok && current.selected.length < whole.selected.length) {
+        const { graph: wholeGraph } = await analyzeProject(root, options, whole);
+        if (checkRules(wholeGraph, blueprint).ok) currentCheck = checkRules(currentGraph, blueprint, { allowEmptyBasePackage: true });
+      }
+      // As with the scope, an empty basePackage is no problem at the base: it may not have existed yet (ADR-0021).
+      if (blueprint) baseCheck = checkRules(baseGraph, blueprint, { allowEmptyBasePackage: true });
     }
 
     const before = new Map(baseSelected.map((p) => [p, normalizeEol(baseRead(p))]));

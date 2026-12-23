@@ -1,4 +1,4 @@
-// Rule evaluation over a DependencyGraph (ADR-0003, ADR-0009). Language-neutral: it sees
+// Rule evaluation over a DependencyGraph (ADR-0003, ADR-0009, ADR-0021). Language-neutral: it sees
 // namespaces, simple names and markers, never Java syntax. The result is sorted data; text is
 // the output layer's job (ADR-0007).
 import { findCycles } from "../cycles.ts";
@@ -74,6 +74,22 @@ export interface RuleSummary {
   reason?: string;
 }
 
+/**
+ * A layer, a module, or a selector written in a forbidden rule's `from` that matches no class in
+ * scope, so the rules using it have nothing to check there (ADR-0021). Maybe a mistake, maybe a
+ * package yet to be written: said, not judged.
+ */
+export interface UnmatchedSelector {
+  kind: "layer" | "module" | "from";
+  /** The layer or module, or the id of the forbidden rule. */
+  name: string;
+  selector: Selector;
+  /** Where the layer or module is declared, or where the rule starts. */
+  line: number;
+  /** The rules using it that are switched on, in declaration order. Never empty. */
+  rules: string[];
+}
+
 export interface RuleReport {
   /** Ordered: severity, then rule declaration order (unassigned-class last), then subject. */
   violations: Violation[];
@@ -86,14 +102,28 @@ export interface RuleReport {
   suppressed: number;
   /** Ignore entries that silenced nothing: they may hide the next real violation. */
   staleIgnores: IgnoreEntry[];
+  /** Layers, then modules, then `from` selectors, each in declaration order. */
+  unmatchedSelectors: UnmatchedSelector[];
 }
 
 export type RuleCheck = { ok: true; report: RuleReport } | { ok: false; problems: ConfigProblem[] };
 
-/** Classes shown per overlap in a configuration error; the rest are counted. */
-const OVERLAP_EXAMPLES = 3;
+export interface CheckOptions {
+  /**
+   * Do not call a basePackage that holds no source type a problem. For a comparison (ADR-0018,
+   * ADR-0021): at the base the package may not have existed yet, and now all its classes may sit in
+   * a submodule, which is not compared.
+   */
+  allowEmptyBasePackage?: boolean;
+}
+
+/** Classes shown per overlap, and packages for an empty basePackage, in a configuration error; the rest are counted. */
+const PROBLEM_EXAMPLES = 3;
 
 const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const firstFew = (items: readonly string[]) =>
+  items.slice(0, PROBLEM_EXAMPLES).join(", ") + (items.length > PROBLEM_EXAMPLES ? ` and ${items.length - PROBLEM_EXAMPLES} more` : "");
 
 function selectorMatcher(selector: Selector): (node: TypeNode) => boolean {
   const packages = selector.packages.map(namespaceMatcher);
@@ -128,22 +158,74 @@ function assign(axis: Axis, declared: readonly NamedSelector[], nodes: readonly 
     }
   }
   for (const { names, line, types } of overlaps.values()) {
-    const shown = types.slice(0, OVERLAP_EXAMPLES).join(", ");
-    const more = types.length > OVERLAP_EXAMPLES ? ` and ${types.length - OVERLAP_EXAMPLES} more` : "";
+    const shown = firstFew(types);
     problems.push({
       line,
       path: axis === "layer" ? "layers" : "modules",
-      message: `${types.length} ${types.length === 1 ? "class matches" : "classes match"} more than one ${axis} (${names.join(", ")}): ${shown}${more}. Narrow the selectors so each class matches one ${axis}.`,
+      message: `${types.length} ${types.length === 1 ? "class matches" : "classes match"} more than one ${axis} (${names.join(", ")}): ${shown}. Narrow the selectors so each class matches one ${axis}.`,
     });
   }
   return { of, unassigned };
 }
 
-/** Evaluate the rules of `blueprint` on `graph`. Overlapping selectors are a configuration error. */
-export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCheck {
+/** A basePackage around no source type leaves every rule without a class to check (ADR-0021). */
+function emptyBasePackage(basePackage: string, sources: readonly TypeNode[]): ConfigProblem {
+  const namespaces = [...new Set(sources.map((n) => n.namespace))].sort(byString).map((ns) => ns || "(default)");
+  return {
+    path: "project.basePackage",
+    message:
+      `"${basePackage}" holds none of the ${sources.length} source ${sources.length === 1 ? "type" : "types"}, so no rule would check anything. ` +
+      `Set it to a package that holds them, or remove it. Source packages: ${firstFew(namespaces)}.`,
+  };
+}
+
+/** Whether a rule judges by this layer or module. A layers or modules rule judges every declared one, in `allow` or not. */
+function usesGroup(rule: Rule, axis: Axis, name: string): boolean {
+  switch (rule.type) {
+    case "layers":
+      return axis === "layer";
+    case "modules":
+      return axis === "module";
+    case "no-cycles":
+      return axis === "module" && rule.level === "module";
+    case "forbidden":
+      return [rule.from, rule.to].some((end) => (axis === "layer" ? "layer" in end && end.layer === name : "module" in end && end.module === name));
+  }
+}
+
+/**
+ * The selectors that match no class of `scoped` though a rule that is on uses them (ADR-0021).
+ * A selector in a forbidden rule's `to` is left out: matching nothing is what the rule asks for.
+ * Unassigned classes are no use of a layer: an empty one means more of them are reported.
+ */
+function unmatchedSelectors(blueprint: Blueprint, scoped: readonly TypeNode[], layers: AxisMapping | undefined, modules: AxisMapping | undefined): UnmatchedSelector[] {
+  if (scoped.length === 0) return [];
+  const active = blueprint.rules.filter((r) => r.severity !== "off");
+  const out: UnmatchedSelector[] = [];
+  for (const [kind, declared, mapping] of [["layer", blueprint.layers, layers], ["module", blueprint.modules, modules]] as const) {
+    const matched = new Set(mapping?.of.values());
+    for (const { name, selector, line } of declared) {
+      if (matched.has(name)) continue;
+      const rules = active.filter((r) => usesGroup(r, kind, name)).map((r) => r.id);
+      if (rules.length > 0) out.push({ kind, name, selector, line, rules });
+    }
+  }
+  for (const rule of active) {
+    if (rule.type !== "forbidden" || !("selector" in rule.from)) continue;
+    const { selector } = rule.from;
+    if (!scoped.some(selectorMatcher(selector))) out.push({ kind: "from", name: rule.id, selector, line: rule.line, rules: [rule.id] });
+  }
+  return out;
+}
+
+/** Evaluate the rules of `blueprint` on `graph`. Overlapping selectors and an empty basePackage are configuration errors. */
+export function checkRules(graph: DependencyGraph, blueprint: Blueprint, options: CheckOptions = {}): RuleCheck {
   const sources = graph.nodes.filter((n) => n.origin === "source");
   const inBase = blueprint.project.basePackage === undefined ? () => true : namespaceMatcher(`${blueprint.project.basePackage}..`);
   const scoped = sources.filter((n) => inBase(n.namespace));
+  if (blueprint.project.basePackage !== undefined && sources.length > 0 && scoped.length === 0 && !options.allowEmptyBasePackage) {
+    return { ok: false, problems: [emptyBasePackage(blueprint.project.basePackage, sources)] };
+  }
   const inScope = new Set(scoped.map((n) => n.id));
   const nodeOf = new Map(graph.nodes.map((n) => [n.id, n]));
 
@@ -264,6 +346,7 @@ export function checkRules(graph: DependencyGraph, blueprint: Blueprint): RuleCh
       suppressed,
       // An exception for a rule that is off waits for the rule to come back; it is not stale.
       staleIgnores: blueprint.ignore.filter((e) => hits.get(e) === 0 && severityOf(e.rule) !== "off"),
+      unmatchedSelectors: unmatchedSelectors(blueprint, scoped, layers, modules),
     },
   };
 }

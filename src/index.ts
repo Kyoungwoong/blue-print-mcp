@@ -87,6 +87,7 @@ export { checkRules } from "./core/rules/engine.ts";
 export type {
   Axis,
   AxisCoverage,
+  CheckOptions,
   CycleEdge,
   CycleViolation,
   DependencyViolation,
@@ -95,6 +96,7 @@ export type {
   RuleReport,
   RuleSummary,
   UnassignedViolation,
+  UnmatchedSelector,
   Violation,
 } from "./core/rules/engine.ts";
 export { nameMatcher, namespaceMatcher, namespacePatternError, pathMatcher, pathPatternError } from "./core/rules/pattern.ts";
