@@ -241,6 +241,13 @@ describe("detect_architecture_violation (ADR-0010)", () => {
     assert.match(textOf(deps).split("\n")[0]!, /blueprint\.yml has 1 problem, so its project scope is not applied\./);
   });
 
+  test("without blueprint.yml, the graph tool covers test code too and says so", async () => {
+    const { client, close } = await connect({ root: fixture("impact") });
+    const deps = await client.callTool({ name: "get_dependency_graph", arguments: {} });
+    await close();
+    assert.match(textOf(deps), /^Dependency graph: 4 files, 4 source types \(1 in test code\) in 2 packages, /);
+  });
+
   test("with a valid blueprint.yml, the graph tool sees only its scope", async () => {
     const { client, close } = await connect({ root: fixture("scope") });
     const deps = await client.callTool({ name: "get_dependency_graph", arguments: {} });

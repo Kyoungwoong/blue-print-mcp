@@ -67,7 +67,7 @@ const GRAPH_DESCRIPTION = [
   "direction=\"incoming\" lists instead who uses each package, most used first: with namespaces, who uses those packages.",
   "section=\"diagnostics\" lists what the analysis could not resolve, file by file.",
   "When blueprint.yml exists, only its project scope is analyzed (sourceRoots and exclude; by default every",
-  "src/main/java, without src/test and buildSrc).",
+  "src/main/java, without src/test and buildSrc); without it, every .java file, test code included.",
 ].join(" ");
 
 const VIOLATION_DESCRIPTION = [

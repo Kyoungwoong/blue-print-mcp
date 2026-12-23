@@ -455,6 +455,23 @@ describe("dependency graph view: ordering and pages", () => {
     assert.deepEqual(users.split("\n").filter((l) => l.startsWith("### ")), ["### <- z (2 type edges)", "### <- a (1 type edge)"]);
   });
 
+  test("the first line says how many of the source types are test code (ADR-0019)", async () => {
+    // Without blueprint.yml's scope the graph covers the whole root: App, Gen and lib's Util, and the two under src/test/java.
+    const whole = renderDependencyGraph(await analyzeJavaProject(fixture("scope"))).text;
+    assert.match(whole, /^Dependency graph: 5 files, 5 source types \(2 in test code\) in 3 packages, /);
+    const t = new GraphBuilder();
+    const add = (name: string, file: string) => t.addNode({ id: `a.${name}`, name, namespace: "a", origin: "source", file });
+    add("Main", "src/main/java/a/Main.java");
+    add("MainTest", "m/src/test/java/a/MainTest.java");
+    add("Fixture", "src/test/resources/p/src/test/java/a/Fixture.java"); // not test code: ADR-0013's rule
+    t.addNode({ id: "org.junit.Test", name: "Test", namespace: "org.junit", origin: "external" });
+    const g = t.build([], 3, 0, empty);
+    const first = (query: object) => renderDependencyGraph(g, { query }).text.split("\n")[0]!;
+    assert.match(first({}), /^Dependency graph: 3 files, 3 source types \(1 in test code\) in 1 package, /);
+    // The scale is of the whole analysis, so narrowing does not change it (ADR-0007).
+    assert.match(first({ section: "cycles", namespaces: ["a"] }), / 3 source types \(1 in test code\) in 1 package, .* Scope: /);
+  });
+
   test("unresolved share and diagnostics: counts summed per code, codes in fixed order, three examples", () => {
     const d = new GraphBuilder();
     d.addNode({ id: "a.A", name: "A", namespace: "a", origin: "source" });
