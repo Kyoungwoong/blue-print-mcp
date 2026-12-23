@@ -42,7 +42,9 @@ describe("grammar and runtime (ADR-0004)", () => {
       encoding: "utf8",
     });
     assert.equal(r.status, 0, r.stderr);
-    const files: string[] = JSON.parse(r.stdout)[0].files.map((f: { path: string }) => f.path);
+    // A list of packages up to npm 11, an object keyed by package name from npm 12.
+    const [pack] = Object.values(JSON.parse(r.stdout) as Record<string, { files: { path: string }[] }>);
+    const files = pack!.files.map((f) => f.path);
     assert.ok(files.includes("grammars/tree-sitter-java.wasm"), files.join("\n"));
   });
 });

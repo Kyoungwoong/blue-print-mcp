@@ -3,6 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "description": "Static architecture analysis of Java projects for AI coding agents (MCP server)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kyoungwoong/blue-print-mcp.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.18"

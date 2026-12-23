@@ -38,6 +38,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 - `src/mcp/`: MCP 어댑터(ADR-0008). `server.ts`가 도구를 등록하고 출력 계층의 `{ ok, text }`를 MCP 결과로 바꾸며, `main.ts`가 시작 인자로 받은 루트 하나를 stdio로 서비스한다(전송 오류는 `log.ts`가 한 줄·길이 상한으로 stderr에 남긴다). MCP SDK와 zod는 이 디렉터리에서만 쓴다(`test/mcp.test.ts`가 의존 방향을 검사).
 - `grammars/`: 저장소에 포함한 문법 `.wasm` (ADR-0004). 갱신은 `npm run grammar:update -- <버전>`.
 - `npm test`(엔진, Node의 TS 실행), `npm run typecheck`, `npm run build`, `npm run test:hooks`.
+- `.github/workflows/ci.yml`: PR과 main에서 typecheck, build, `npm test`, `test:hooks`를 Windows·Linux·macOS(Node 24)와 Linux(Node 22.18.0, `engines`의 최소 버전)에서 돌린다. 액션은 커밋 SHA로 고정한다.
 - `npm run bench`: `bench/projects.local.json`(gitignore)에 적은 로컬 프로젝트로 벤치마크 (ADR-0005). 출력과 문서에는 A·B·C로만 적는다.
 
 ## 테스트
@@ -63,7 +64,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 ## 컨벤션
 
-- 문서(README, ADR): 한국어. 코드 식별자·코드 주석: 영어.
+- 문서(README, ADR): 한국어. 코드 식별자·코드 주석: 영어. `README.en.md`는 `README.md`의 영어판이다. 한쪽을 고치면 다른 쪽도 같은 PR에서 고친다.
 - 커밋 메시지: `type: 요약` (feat, fix, docs, refactor, test, chore). 본문은 한국어 가능.
 - 커밋과 push는 사용자가 요청할 때만 한다. 사용자가 `/pr`을 호출하거나 "PR 올려줘"처럼 PR 생성을 요청하면, 그 요청에는 해당 PR의 리뷰 반영 커밋·push(최대 3라운드)와, 리뷰어가 CLEAN을 준 뒤의 머지까지 포함된 것으로 본다. 에이전트가 스스로 판단해 `/pr`을 시작하지는 않는다.
 
