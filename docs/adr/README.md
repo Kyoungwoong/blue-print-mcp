@@ -24,3 +24,4 @@
 | [0018](0018-compare-architecture.md) | `compare_architecture`는 git 기준 시점(merge-base)을 그때 분석해 지금 작업 트리와 비교하고, 생기거나 사라진 패키지 의존·타입·위반을 지금 규칙으로 돌려준다. 스냅샷 파일은 만들지 않는다 | Accepted |
 | [0019](0019-drop-analyze-architecture.md) | `analyze_architecture`는 만들지 않는다. 프로젝트 요약은 기존 도구로 충분하므로 Phase 4는 `compare_architecture`로 끝낸다 | Accepted (일부 [0020](0020-drop-check-document-drift.md)으로 대체) |
 | [0020](0020-drop-check-document-drift.md) | `check_document_drift`는 만들지 않는다. 글로 쓴 문서는 에이전트가 기존 도구로 대조하고, 계속 지킬 내용은 `blueprint.yml`에 적는다 | Accepted |
+| [0021](0021-unmatched-selectors.md) | 맞는 클래스가 하나도 없는 레이어·모듈·`forbidden.from`은 위반 검사 결과에 안내로 알리고, 아무 타입도 없는 `basePackage`는 설정 오류로 본다 | Accepted |
