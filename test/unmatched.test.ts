@@ -129,7 +129,7 @@ describe("selectors that match no class (ADR-0021)", () => {
 describe("unmatched selectors in detect_architecture_violation (ADR-0021)", () => {
   const HEAD =
     "## unmatched selectors: 1 selector in blueprint.yml matches no class, so the rules that use it check nothing there. " +
-    "Fix its patterns if a package was renamed or mistyped. Otherwise do not delete it but ask the user: it may be for a package yet to be written, and it changes no result until then.";
+    "Fix its patterns if a package was renamed or mistyped. Otherwise do not delete it but ask the user: it may be for a package yet to be written, and the rules that use it report nothing for it until then.";
 
   test("counted in the first line and listed after the violations", async () => {
     const text = await render(project(edited(LAYER_TYPO)));
@@ -152,11 +152,19 @@ describe("unmatched selectors in detect_architecture_violation (ADR-0021)", () =
     assert.equal(firstLine(text), "Architecture check: 0 violations from 2 rules (2 without violations) on 4 source types; 2 selectors match no class.");
     assert.deepEqual(outline(text), [
       "## unmatched selectors: 2 selectors in blueprint.yml match no class, so the rules that use them check nothing there. " +
-        "Fix their patterns if a package was renamed or mistyped. Otherwise do not delete them but ask the user: they may be for packages yet to be written, and they change no result until then.",
+        "Fix their patterns if a package was renamed or mistyped. Otherwise do not delete them but ask the user: they may be for packages yet to be written, and the rules that use them report nothing for them until then.",
       "### blueprint.yml selectors that matched no class",
       '- line 8: layer "infrastructure" packages=["..repositry.."] (used by: dir)',
       '- line 12: from of rule "pure" packages=["..domian.."] classNames=["*Entity"]',
     ]);
+  });
+
+  test("an only module without classes does change the result: the notice must not say otherwise", async () => {
+    // With modules declared, every class in none of them is reported. The notice speaks of the rules that use it.
+    const text = await render(project(edited(["rules:\n", 'modules:\n  payment: { packages: ["..payment.."] }\nrules:\n  - { id: m, type: modules, allow: {} }\n'])));
+    assert.match(text, /^## unassigned-class \[warning\] module: 4 classes in no module \(0 of 4 assigned\)\.$/m);
+    assert.ok(text.includes(HEAD), text);
+    assert.doesNotMatch(text, /no result/);
   });
 
   test("with classes outside basePackage, the head says where none was matched", async () => {
@@ -166,7 +174,7 @@ describe("unmatched selectors in detect_architecture_violation (ADR-0021)", () =
     assert.ok(
       text.includes(
         "## unmatched selectors: 4 selectors in blueprint.yml match no class inside basePackage, so the rules that use them check nothing there. " +
-          "Fix their patterns if a package was renamed or mistyped, or basePackage if it leaves the package out. Otherwise do not delete them but ask the user: they may be for packages yet to be written, and they change no result until then.",
+          "Fix their patterns if a package was renamed or mistyped, or basePackage if it leaves the package out. Otherwise do not delete them but ask the user: they may be for packages yet to be written, and the rules that use them report nothing for them until then.",
       ),
       text,
     );
