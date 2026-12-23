@@ -62,7 +62,7 @@ npm install && npm run build
 
 도구는 그 디렉터리만 읽고, 경로를 매개변수로 받지 않습니다 ([ADR-0008](docs/adr/0008-mcp-server-adapter.md)).
 
-그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`와 `exclude` 범위의 `.java`만 분석합니다.** 둘 다 쓰지 않으면 모든 깊이의 `src/main/java`(`**/src/main/java`)에서 테스트 소스(`**/src/test/**`)와 Gradle `buildSrc`를 뺀 범위이므로, 단일 모듈과 멀티 모듈 모두 그대로 동작합니다. `sourceRoots`나 `exclude`를 쓰면 그 범위가 그대로 쓰이고 기본 제외는 적용되지 않으니, 필요하면 함께 적습니다([ADR-0012](docs/adr/0012-default-source-roots.md)). 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. `blueprint.yml`이 없거나 문제가 있으면 `get_dependency_graph`는 테스트 코드까지 루트 전체를 분석하고, 첫 줄에 그 수를 씁니다(예: `504 source types (172 in test code)`). `blueprint.yml`의 범위에 테스트를 넣은 때도 씁니다. 여기서 테스트로 세는 것은 `src/test/java`의 파일(아래 `analyze_change_impact`의 테스트 소스와 같은 기준)이고, `src/integrationTest/java`처럼 이름이 다른 폴더의 타입은 분석 범위에 있어도 이 수에는 들지 않습니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
+그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`와 `exclude` 범위의 `.java`만 분석합니다.** 둘 다 쓰지 않으면 모든 깊이의 `src/main/java`(`**/src/main/java`)에서 테스트 소스(`**/src/test/**`)와 Gradle `buildSrc`를 뺀 범위이므로, 단일 모듈과 멀티 모듈 모두 그대로 동작합니다. `sourceRoots`나 `exclude`를 쓰면 그 범위가 그대로 쓰이고 기본 제외는 적용되지 않으니, 필요하면 함께 적습니다([ADR-0012](docs/adr/0012-default-source-roots.md)). 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. `blueprint.yml`이 없거나, 문법이나 범위에 문제가 있어 범위를 적용할 수 없으면 `get_dependency_graph`는 테스트 코드까지 루트 전체를 분석하고, 첫 줄에 그 수를 씁니다(예: `504 source types (172 in test code)`). `blueprint.yml`의 범위에 테스트를 넣은 때도 씁니다. 여기서 테스트로 세는 것은 `src/test/java`의 파일(아래 `analyze_change_impact`의 테스트 소스와 같은 기준)이고, `src/integrationTest/java`처럼 이름이 다른 폴더의 타입은 분석 범위에 있어도 이 수에는 들지 않습니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
 
 `analyze_change_impact`는 바뀐 파일 경로 목록(`git diff --name-only`의 출력 등)을 받아, 그 파일의 타입에 직접 의존하는 타입(위치 포함), 돌려 볼 테스트 타입, 더 멀리 닿는 타입(거리와 경유 타입)을 씁니다. 이 도구만 위 범위에 테스트 소스(경로에서 처음 나오는 `src/test/` 바로 뒤가 `java/`인 파일, `buildSrc` 제외)를 더해 분석하며, 테스트가 아닌 코드는 테스트 타입을 보지 않는 것으로 해석합니다. 영향은 타입 단위라서 타입의 어느 부분이 바뀌었든 의존하는 타입을 모두 씁니다([ADR-0013](docs/adr/0013-change-impact-tool.md)).
 
@@ -76,7 +76,7 @@ npm install && npm run build
 
 ### 설계 문서와 대조하기
 
-글로 쓴 설계 문서를 코드와 대조하는 도구는 따로 없습니다. 에이전트에게 "`docs/architecture.md`가 지금 코드와 맞는지 확인하고, 어긋난 곳을 근거와 함께 알려 줘"라고 시키면, 문서에 나온 패키지를 `get_dependency_graph`로 확인합니다. 계속 지켜야 하는 구조는 글보다 `blueprint.yml`에 규칙으로 적는 편이 낫습니다. 위반 검사와 hook이 매번 코드와 대조합니다([ADR-0020](docs/adr/0020-drop-check-document-drift.md)).
+글로 쓴 설계 문서를 코드와 대조하는 도구는 따로 없습니다. 에이전트에게 "`docs/architecture.md`가 지금 코드와 맞는지 확인하고, 어긋난 곳을 근거와 함께 알려 줘"라고 시키면, 문서에 나온 패키지를 `get_dependency_graph`로 확인합니다. 계속 지켜야 하는 구조는 글보다 `blueprint.yml`에 규칙으로 적는 편이 낫습니다. `detect_architecture_violation`을 부를 때마다, 그리고 hook을 쓰면 에이전트가 고친 타입에 대해 코드와 대조합니다([ADR-0020](docs/adr/0020-drop-check-document-drift.md)).
 
 ### 기준선: 기존 위반 동결
 

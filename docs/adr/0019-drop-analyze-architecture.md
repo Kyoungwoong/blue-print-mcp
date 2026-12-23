@@ -1,6 +1,6 @@
 # ADR-0019: `analyze_architecture`는 만들지 않는다. 프로젝트 요약은 기존 도구로 충분하므로 Phase 4는 `compare_architecture`로 끝낸다
 
-- **상태:** Accepted
+- **상태:** Accepted (`check_document_drift`를 Phase 5로 둔 것은 [ADR-0020](0020-drop-check-document-drift.md)으로 대체)
 - **날짜:** 2026-12-23
 
 ## 맥락 (Context)
