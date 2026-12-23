@@ -1,5 +1,7 @@
 # blue-print-mcp (가제)
 
+[English](README.en.md)
+
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
 **상태:** 계획한 로드맵(Phase 0–4)을 마쳤습니다. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`, `compare_architecture`를 stdio 서버로 제공하고, Claude Code hook으로 편집한 턴의 끝에 위반과 돌려 볼 테스트를 알려 줍니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
@@ -39,15 +41,30 @@ blue-print-mcp는 **AI 에이전트가 작업 루프 안에서 직접 호출**�
 
 ---
 
-## 사용법
+## 시작하기
 
-빌드한 뒤, 분석할 Java 프로젝트 디렉터리를 인자로 서버를 등록합니다. 인자를 빼면 서버의 작업 디렉터리를 분석합니다.
+### 1. 준비와 빌드
+
+- Node.js 22.18 이상
+- git (`compare_architecture`를 쓸 때만)
+
+아직 npm에 배포하지 않았으므로 저장소를 받아 빌드합니다. 분석할 Java 프로젝트를 빌드할 필요는 없고, JDK도 필요 없습니다.
 
 ```sh
+git clone https://github.com/Kyoungwoong/blue-print-mcp.git
+cd blue-print-mcp
 npm install && npm run build
 ```
 
-`.mcp.json` 예시:
+### 2. MCP 서버 등록
+
+분석할 Java 프로젝트 디렉터리를 인자로 줍니다. 인자를 빼면 서버의 작업 디렉터리를 분석합니다. Claude Code라면 Java 프로젝트에서 다음을 실행합니다.
+
+```sh
+claude mcp add blue-print -- node /path/to/blue-print-mcp/dist/mcp/main.js /path/to/java-project
+```
+
+`.mcp.json`에 직접 써도 됩니다. stdio 서버를 지원하는 다른 MCP 클라이언트도 같은 명령과 인자로 등록합니다.
 
 ```json
 {
@@ -60,9 +77,63 @@ npm install && npm run build
 }
 ```
 
+### 3. 규칙 쓰기
+
+규칙이 없어도 `get_dependency_graph`와 `analyze_change_impact`는 바로 쓸 수 있습니다. 규칙 위반을 찾으려면 Java 프로젝트 루트에 `blueprint.yml`을 둡니다. 다음은 레이어 넷과 규칙 둘로 된 예시입니다.
+
+```yaml
+version: 1
+
+layers:
+  presentation:   { packages: ["..controller.."] }
+  application:    { packages: ["..service.."] }
+  domain:         { packages: ["..domain.."] }
+  infrastructure: { packages: ["..repository.."] }
+
+rules:
+  - id: layer-direction
+    type: layers
+    allow:                                      # 여기 적은 방향만 허용
+      presentation:   [application]
+      application:    [domain, infrastructure]
+      infrastructure: [domain]
+      domain:         []
+    reason: Controllers reach business logic only through services.
+
+  - id: no-package-cycles
+    type: no-cycles
+    level: package
+    reason: Package cycles block module separation.
+```
+
+- `..service..`은 경로에 `service`라는 단계가 있는 패키지 전체이고, `com.example.order..`는 그 패키지와 하위 전체입니다.
+- 규칙은 네 가지입니다: `layers`(레이어 사이의 방향), `modules`(업무 모듈 사이의 방향과 공개 패키지), `forbidden`(특정 패키지로의 의존 금지), `no-cycles`(순환 금지).
+- 한 클래스가 두 레이어에 맞으면 설정 오류이고, 어느 레이어에도 맞지 않으면 경고로 알립니다.
+- `reason`은 위반 결과에 그대로 실려, 에이전트가 고칠 방향을 아는 데 쓰입니다.
+
+직접 쓰는 대신 에이전트에게 "이 프로젝트에 맞는 `blueprint.yml`을 만들어 줘"라고 시켜도 됩니다. 문법 전체는 [ADR-0003](docs/adr/0003-rule-file-format.md)에 있습니다.
+
+### 4. 에이전트에게 묻기
+
+"아키텍처 규칙 검사를 돌려 줘"라고 하면 에이전트가 `detect_architecture_violation`을 부르고, 위 규칙이라면 이런 결과를 받습니다.
+
+```
+Architecture check: 1 violation (1 error, 0 warnings) from 3 rules (2 without violations) on 4 source types.
+
+## layer-direction [error] layers: 1 violation from 1 type. Controllers reach business logic only through services.
+### presentation -> infrastructure (allowed: application)
+- com.example.shop.order.controller.OrderController -> com.example.shop.order.repository.OrderRepository [import,uses] x2 (src/main/java/com/example/shop/order/controller/OrderController.java:3, :8)
+```
+
+이미 위반이 많은 프로젝트라면 [기준선](#기준선-기존-위반-동결)으로 지금 위반을 동결하고, 새로 생기는 위반만 볼 수 있습니다. 에이전트가 도구를 부르지 않아도 결과를 받게 하려면 [hook](#에이전트-hook-claude-code)을 붙입니다.
+
+---
+
+## 자세한 사용법
+
 도구는 그 디렉터리만 읽고, 경로를 매개변수로 받지 않습니다 ([ADR-0008](docs/adr/0008-mcp-server-adapter.md)).
 
-그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **두 도구 모두 `project.sourceRoots`와 `exclude` 범위의 `.java`만 분석합니다.** 둘 다 쓰지 않으면 모든 깊이의 `src/main/java`(`**/src/main/java`)에서 테스트 소스(`**/src/test/**`)와 Gradle `buildSrc`를 뺀 범위이므로, 단일 모듈과 멀티 모듈 모두 그대로 동작합니다. `sourceRoots`나 `exclude`를 쓰면 그 범위가 그대로 쓰이고 기본 제외는 적용되지 않으니, 필요하면 함께 적습니다([ADR-0012](docs/adr/0012-default-source-roots.md)). 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. `blueprint.yml`이 없거나, 문법이나 범위에 문제가 있어 범위를 적용할 수 없으면 `get_dependency_graph`는 테스트 코드까지 루트 전체를 분석하고, 첫 줄에 그 수를 씁니다(예: `504 source types (172 in test code)`). `blueprint.yml`의 범위에 테스트를 넣은 때도 씁니다. 여기서 테스트로 세는 것은 `src/test/java`의 파일(아래 `analyze_change_impact`의 테스트 소스와 같은 기준)이고, `src/integrationTest/java`처럼 이름이 다른 폴더의 타입은 분석 범위에 있어도 이 수에는 들지 않습니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
+그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **도구는 모두 `project.sourceRoots`와 `exclude` 범위의 `.java`만 분석합니다**(`analyze_change_impact`만 테스트 소스를 더합니다). 둘 다 쓰지 않으면 모든 깊이의 `src/main/java`(`**/src/main/java`)에서 테스트 소스(`**/src/test/**`)와 Gradle `buildSrc`를 뺀 범위이므로, 단일 모듈과 멀티 모듈 모두 그대로 동작합니다. `sourceRoots`나 `exclude`를 쓰면 그 범위가 그대로 쓰이고 기본 제외는 적용되지 않으니, 필요하면 함께 적습니다([ADR-0012](docs/adr/0012-default-source-roots.md)). 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. `blueprint.yml`이 없거나, 문법이나 범위에 문제가 있어 범위를 적용할 수 없으면 `get_dependency_graph`는 테스트 코드까지 루트 전체를 분석하고, 첫 줄에 그 수를 씁니다(예: `504 source types (172 in test code)`). `blueprint.yml`의 범위에 테스트를 넣은 때도 씁니다. 여기서 테스트로 세는 것은 `src/test/java`의 파일(아래 `analyze_change_impact`의 테스트 소스와 같은 기준)이고, `src/integrationTest/java`처럼 이름이 다른 폴더의 타입은 분석 범위에 있어도 이 수에는 들지 않습니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
 
 `analyze_change_impact`는 바뀐 파일 경로 목록(`git diff --name-only`의 출력 등)을 받아, 그 파일의 타입에 직접 의존하는 타입(위치 포함), 돌려 볼 테스트 타입, 더 멀리 닿는 타입(거리와 경유 타입)을 씁니다. 이 도구만 위 범위에 테스트 소스(경로에서 처음 나오는 `src/test/` 바로 뒤가 `java/`인 파일, `buildSrc` 제외)를 더해 분석하며, 테스트가 아닌 코드는 테스트 타입을 보지 않는 것으로 해석합니다. 영향은 타입 단위라서 타입의 어느 부분이 바뀌었든 의존하는 타입을 모두 씁니다([ADR-0013](docs/adr/0013-change-impact-tool.md)).
 
@@ -191,6 +262,17 @@ MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 �
 - 구현 언어: TypeScript (Node.js)
 - 분석 대상: Java (Spring 프로젝트 우선)
 
+## 개발
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run test:hooks
+```
+
+PR에서는 Windows, Linux, macOS에서 같은 검사가 돌아갑니다. 설계를 바꾸는 변경은 [`docs/adr/`](docs/adr/)의 관련 ADR을 먼저 봅니다.
+
 ## License
 
-TBD
+[MIT](LICENSE). 함께 넣은 Java 문법(`grammars/tree-sitter-java.wasm`)은 tree-sitter-java의 것이며, 그 MIT 라이선스 고지는 [`grammars/tree-sitter-java.LICENSE`](grammars/tree-sitter-java.LICENSE)에 있습니다.
