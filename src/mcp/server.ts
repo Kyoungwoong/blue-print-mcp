@@ -85,7 +85,8 @@ const VIOLATION_DESCRIPTION = [
 const IMPACT_DESCRIPTION = [
   "What a change affects: give the changed files (e.g. from git diff --name-only) and get, for each changed",
   "type, the types that depend on it directly with source locations, then the test types to run, then the",
-  "types reached further away with how far they are. Test sources (src/test/java) are included here only.",
+  "types reached further away with how far they are. Test sources (src/test/java) are always",
+  "included here, also when blueprint.yml's scope leaves them out.",
   "Impact is per type, so every dependent is listed whatever part of the type changed.",
   "The reply starts with a one-line summary, stays within a character budget, and ends with a cursor when",
   "there is more; pass the cursor with the same files. Narrow with section and namespaces (exact package",
