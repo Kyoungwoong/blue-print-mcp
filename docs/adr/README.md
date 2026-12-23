@@ -18,8 +18,9 @@
 | [0012](0012-default-source-roots.md) | 기본 분석 범위를 모든 깊이의 `src/main/java`로 넓히고, 테스트 디렉터리와 `buildSrc`를 기본으로 뺀다 | Accepted |
 | [0013](0013-change-impact-tool.md) | `analyze_change_impact`는 변경된 파일 목록을 받아, 그 파일의 타입에 의존하는 타입과 테스트를 들어오는 간선으로 찾는다 | Accepted |
 | [0014](0014-agent-hook-integration.md) | 에이전트 hook은 편집한 Java 파일을 기록해 두고 턴 끝에 한 번 분석해, 바뀐 타입의 위반과 돌려 볼 테스트를 돌려준다 | Accepted |
-| [0015](0015-phase4-scope.md) | Phase 4는 기준선 → 분석 캐시 → 스냅샷 비교 순서로 하고, 증분 분석은 파일별 파싱 결과의 재사용으로 한정한다 | Accepted |
+| [0015](0015-phase4-scope.md) | Phase 4는 기준선 → 분석 캐시 → 스냅샷 비교 순서로 하고, 증분 분석은 파일별 파싱 결과의 재사용으로 한정한다 | Accepted (일부 [0020](0020-drop-check-document-drift.md)으로 대체) |
 | [0016](0016-violation-baseline.md) | 기준선은 규칙이 판정한 단위의 키(의존은 타입 쌍, 순환은 그 수준의 간선)로 기존 위반을 `blueprint-baseline.json`에 동결하고, 사람이 CLI로 만들며, 도구와 hook은 새 위반만 보여 준다 | Accepted |
 | [0017](0017-analysis-cache.md) | 분석 캐시는 파일별 추출 사실을 내용 해시로 `.blueprint/cache/`의 파일 하나에 담고, 파서·문법·추출기의 지문으로 무효화하며, 한 실행 안에서는 파일을 한 번만 읽고 파싱한다 | Accepted |
 | [0018](0018-compare-architecture.md) | `compare_architecture`는 git 기준 시점(merge-base)을 그때 분석해 지금 작업 트리와 비교하고, 생기거나 사라진 패키지 의존·타입·위반을 지금 규칙으로 돌려준다. 스냅샷 파일은 만들지 않는다 | Accepted |
-| [0019](0019-drop-analyze-architecture.md) | `analyze_architecture`는 만들지 않는다. 프로젝트 요약은 기존 도구로 충분하므로 Phase 4는 `compare_architecture`로 끝낸다 | Accepted |
+| [0019](0019-drop-analyze-architecture.md) | `analyze_architecture`는 만들지 않는다. 프로젝트 요약은 기존 도구로 충분하므로 Phase 4는 `compare_architecture`로 끝낸다 | Accepted (일부 [0020](0020-drop-check-document-drift.md)으로 대체) |
+| [0020](0020-drop-check-document-drift.md) | `check_document_drift`는 만들지 않는다. 글로 쓴 문서는 에이전트가 기존 도구로 대조하고, 계속 지킬 내용은 `blueprint.yml`에 적는다 | Accepted |

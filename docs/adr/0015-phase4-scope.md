@@ -1,6 +1,6 @@
 # ADR-0015: Phase 4는 기준선 → 분석 캐시 → 스냅샷 비교 순서로 하고, 증분 분석은 파일별 파싱 결과의 재사용으로 한정한다
 
-- **상태:** Accepted
+- **상태:** Accepted (`check_document_drift`를 Phase 5로 둔 것은 [ADR-0020](0020-drop-check-document-drift.md)으로 대체)
 - **날짜:** 2026-12-21
 
 ## 맥락 (Context)

@@ -4,7 +4,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 - 문제 정의와 로드맵: [README.md](README.md)
 - 설계 결정: [docs/adr/](docs/adr/README.md). **작업 전에 관련 ADR을 먼저 읽는다.**
-- 현재 단계: **Phase 4 완료**. ADR-0015의 순서대로 기준선(ADR-0016), 분석 캐시(ADR-0017), `compare_architecture`(ADR-0018: git 기준 시점을 그때 분석해 작업 트리와 비교)를 구현했고, `analyze_architecture`는 기존 도구로 충분해 만들지 않는다(ADR-0019). 다음은 Phase 5(`check_document_drift`)이며, 시작 전에 ADR을 먼저 쓴다. Phase 1 핵심 엔진, Phase 2 최소 MCP 서버(`get_dependency_graph`, `detect_architecture_violation`, 도그푸딩과 그 반영 ADR-0011), Phase 3(`analyze_change_impact`(ADR-0013), 에이전트 hook(ADR-0014), 각 도그푸딩)은 완료
+- 현재 단계: **계획한 로드맵(Phase 0–4) 완료**. ADR-0015의 순서대로 기준선(ADR-0016), 분석 캐시(ADR-0017), `compare_architecture`(ADR-0018: git 기준 시점을 그때 분석해 작업 트리와 비교)를 구현했고, `analyze_architecture`는 기존 도구로 충분해 만들지 않는다(ADR-0019). Phase 5였던 `check_document_drift`도 만들지 않는다(ADR-0020). Phase 1 핵심 엔진, Phase 2 최소 MCP 서버(`get_dependency_graph`, `detect_architecture_violation`, 도그푸딩과 그 반영 ADR-0011), Phase 3(`analyze_change_impact`(ADR-0013), 에이전트 hook(ADR-0014), 각 도그푸딩)은 완료
 
 ## 작업 원칙
 
@@ -12,7 +12,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
    - 검토한 선택지와 **버린 이유**를 반드시 남긴다.
    - 사용자가 확정하지 않은 결정은 `Proposed`로 둔다.
    - `Accepted` ADR은 내용을 고치지 않는다. 결정이 바뀌면 새 ADR을 쓰고 기존 것을 `Superseded by ADR-XXXX`로 표시한다.
-2. **현재 Phase 범위만 구현한다.** 다음 Phase 기능(캐싱, 스냅샷, 문서 드리프트 등)은 필요해 보여도 구현하지 말고 제안만 한다.
+2. **정해진 범위만 구현한다.** 계획한 Phase는 모두 끝났다(ADR-0020). 새 기능은 필요해 보여도 구현하지 말고 제안만 한다.
 3. **추측으로 라이브러리 API를 쓰지 않는다.** MCP SDK, tree-sitter 등 외부 라이브러리는 문서를 확인하고 사용한다.
 
 ## 아키텍처 원칙 (이 저장소 자체의 규칙)
