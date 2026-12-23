@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_SOURCE_ROOTS } from "../src/core/rules/config.ts";
+import { renderDependencyGraph } from "../src/core/output/graph-view.ts";
 import { isTestSource, scopeFiles } from "../src/core/rules/scope.ts";
 import { analyzeImpactProject, analyzeProject, listJavaFiles } from "../src/project.ts";
 
@@ -109,6 +110,7 @@ describe("analyzeProject (ADR-0010)", () => {
     const result = await analyzeProject(root);
     assert.deepEqual(result.blueprint, { ok: false, problems: [{ line: 1, path: "version", message: "must be 1." }] });
     assert.deepEqual(sourceTypes(result.graph.nodes), ["a.A", "a.T"]);
+    assert.match(renderDependencyGraph(result.graph).text, / 2 source types \(1 in test code\) in 1 package, /);
   });
 
   test("a scope with no file is a problem, and the whole root is analyzed", async () => {
@@ -136,6 +138,7 @@ describe("analyzeProject (ADR-0010)", () => {
     const result = await analyzeProject(root);
     assert.equal(result.blueprint?.ok, true);
     assert.deepEqual(sourceTypes(result.graph.nodes).sort(), ["a.A", "o.O", "r.R"]);
+    assert.match(renderDependencyGraph(result.graph).text, / 3 source types in 3 packages, /); // no test code, no mark
   });
 
   test("written source roots are analyzed whole: no default exclude takes a test root away (ADR-0012)", async () => {
@@ -147,6 +150,8 @@ describe("analyzeProject (ADR-0010)", () => {
     const result = await analyzeProject(root);
     assert.equal(result.blueprint?.ok, true);
     assert.deepEqual(sourceTypes(result.graph.nodes).sort(), ["a.A", "a.AT"]);
+    // The count follows what was analyzed, not whether blueprint.yml exists.
+    assert.match(renderDependencyGraph(result.graph).text, / 2 source types \(1 in test code\) in 1 package, /);
   });
 
   test("a mistyped source root is a problem, not a module silently missing from the analysis", async () => {

@@ -464,12 +464,13 @@ describe("dependency graph view: ordering and pages", () => {
     add("Main", "src/main/java/a/Main.java");
     add("MainTest", "m/src/test/java/a/MainTest.java");
     add("Fixture", "src/test/resources/p/src/test/java/a/Fixture.java"); // not test code: ADR-0013's rule
+    add("Slow", "src/integrationTest/java/a/Slow.java"); // analyzed, but only src/test/java counts
     t.addNode({ id: "org.junit.Test", name: "Test", namespace: "org.junit", origin: "external" });
-    const g = t.build([], 3, 0, empty);
+    const g = t.build([], 4, 0, empty);
     const first = (query: object) => renderDependencyGraph(g, { query }).text.split("\n")[0]!;
-    assert.match(first({}), /^Dependency graph: 3 files, 3 source types \(1 in test code\) in 1 package, /);
+    assert.match(first({}), /^Dependency graph: 4 files, 4 source types \(1 in test code\) in 1 package, /);
     // The scale is of the whole analysis, so narrowing does not change it (ADR-0007).
-    assert.match(first({ section: "cycles", namespaces: ["a"] }), / 3 source types \(1 in test code\) in 1 package, .* Scope: /);
+    assert.match(first({ section: "cycles", namespaces: ["a"] }), / 4 source types \(1 in test code\) in 1 package, .* Scope: /);
   });
 
   test("unresolved share and diagnostics: counts summed per code, codes in fixed order, three examples", () => {
