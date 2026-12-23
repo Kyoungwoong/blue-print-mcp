@@ -1,6 +1,6 @@
 # ADR-0003: 아키텍처 규칙 파일 형식 (`blueprint.yml`)
 
-- **상태:** Accepted (`project.sourceRoots`·`exclude`의 기본값은 [ADR-0012](0012-default-source-roots.md)로 대체)
+- **상태:** Accepted (`project.sourceRoots`·`exclude`의 기본값은 [ADR-0012](0012-default-source-roots.md)로, 레이어 커버리지를 보여 주는 곳은 [ADR-0019](0019-drop-analyze-architecture.md)로 대체)
 - **날짜:** 2026-12-18
 
 ## 맥락 (Context)
