@@ -148,6 +148,7 @@ describe("report layout (ADR-0014)", () => {
       coverage: {},
       suppressed: 0,
       staleIgnores: [],
+      unmatchedSelectors: [],
     },
   });
 
@@ -199,6 +200,7 @@ describe("report layout (ADR-0014)", () => {
       coverage: {},
       suppressed: 0,
       staleIgnores: [],
+      unmatchedSelectors: [],
     };
     const text = renderHookReport({ impact: impact(0, 1), rules: { ok: true, graph, report } });
     assert.ok(text);
@@ -221,6 +223,7 @@ describe("report layout (ADR-0014)", () => {
       coverage: {},
       suppressed: 0,
       staleIgnores: [],
+      unmatchedSelectors: [],
     };
     const text = renderHookReport({ impact: impact(0, 1), rules: { ok: true, graph, report } });
     assert.ok(text);

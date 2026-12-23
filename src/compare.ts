@@ -100,7 +100,8 @@ export async function compareWithBase(root: string, base: string, options: Compa
     let baseCheck: RuleCheck | undefined;
     if (current.blueprint) {
       currentCheck = blueprint ? checkRules(currentGraph, blueprint) : { ok: false, problems: current.blueprint.ok ? [] : current.blueprint.problems };
-      if (blueprint) baseCheck = checkRules(baseGraph, blueprint);
+      // As with the scope, an empty basePackage is no problem at the base: it may not have existed yet (ADR-0021).
+      if (blueprint) baseCheck = checkRules(baseGraph, blueprint, { allowEmptyBasePackage: true });
     }
 
     const before = new Map(baseSelected.map((p) => [p, normalizeEol(baseRead(p))]));

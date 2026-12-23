@@ -304,6 +304,26 @@ describe("compareWithBase", () => {
     assert.match(out.text, /cannot be applied at the base: /);
   });
 
+  test("a basePackage whose first classes the branch adds is no problem at the base; one without classes now is (ADR-0021)", async () => {
+    const repo = newRepo();
+    write(repo, "blueprint.yml", BLUEPRINT);
+    write(repo, "src/main/java/com/old/Thing.java", "package com.old;\npublic class Thing {}\n");
+    commit(repo, "base");
+    write(repo, `${J}/app/OrderService.java`, "package com.shop.app;\npublic class OrderService {}\n");
+    write(repo, `${J}/domain/Order.java`, "package com.shop.domain;\nimport com.shop.app.OrderService;\npublic class Order {\n  OrderService service;\n}\n");
+    const firstLine = async () => {
+      const r = ok(await compareWithBase(repo, "trunk"));
+      const { baseGraph, currentGraph, comparison, ...subject } = r;
+      return { violations: comparison.violations, first: renderComparison(subject, baseGraph, currentGraph, comparison).text.split("\n")[0]! };
+    };
+    assert.match((await firstLine()).first, /violations \+1 new, 0 gone entries, 0 already at the base;/);
+
+    write(repo, "blueprint.yml", BLUEPRINT.replace("com.shop", "com.shpo"));
+    const typo = await firstLine();
+    assert.ok("unavailable" in typo.violations && typo.violations.unavailable === "current");
+    assert.match(typo.first, /violations not compared;/);
+  });
+
   test("without a usable blueprint.yml the base takes every .java file too", async () => {
     const repo = newRepo();
     write(repo, "blueprint.yml", "version: 1\nproject:\n  sourceRoots: [nowhere]\n");

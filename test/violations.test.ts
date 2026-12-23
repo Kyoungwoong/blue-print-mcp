@@ -153,10 +153,12 @@ describe("violation view: order, heads and hints", () => {
       "## soft [warning] layers: 1 violation from 1 type.",
       "## unassigned-class [warning] layer: 1 class in no layer (2 of 3 assigned).",
       "## unassigned-class [warning] module: 1 class in no module (2 of 3 assigned).",
+      // The notices about the rule file follow the violations: LAYERS has a layer without classes here.
+      "## unmatched selectors: 1 selector in blueprint.yml matches no class, so the rules that use it check nothing there. Fix its patterns if a package was renamed or mistyped; leave it if the package is yet to be written.",
     ]);
     assert.equal(
       renderViolations(g, b).text.split("\n")[0],
-      "Architecture check: 3 violations (0 errors, 3 warnings) from 4 rules (2 without violations) on 3 source types.",
+      "Architecture check: 3 violations (0 errors, 3 warnings) from 4 rules (2 without violations) on 3 source types; 1 selector matches no class.",
     );
   });
 
@@ -190,6 +192,7 @@ describe("violation view: order, heads and hints", () => {
     assert.deepEqual(outline(renderViolations(g, b).text).filter((l) => l.startsWith("### ")), [
       "### l0 -> y (allowed: none)",
       "### x -> y (allowed: l0, l1, l2, l3, l4, l5, l6, l7, and 3 more)",
+      "### blueprint.yml selectors that matched no class", // l1 to l10
     ]);
   });
 

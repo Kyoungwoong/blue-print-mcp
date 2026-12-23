@@ -5,7 +5,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BASELINE_FILE, entriesOf, entryKey, serializeBaseline } from "../core/rules/baseline.ts";
 import { incompleteness } from "../core/output/common.ts";
-import { checkRules } from "../core/rules/engine.ts";
+import { selectorLabel } from "../core/output/violation-view.ts";
+import { checkRules, type UnmatchedSelector } from "../core/rules/engine.ts";
 import { type AnalysisOptions, analyzeProject, BLUEPRINT_FILE, readBaseline } from "../project.ts";
 
 export interface CommandResult {
@@ -16,6 +17,21 @@ export interface CommandResult {
 }
 
 const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+
+/** Selectors named in the notice below; the rest are counted. */
+const MAX_NAMED = 3;
+
+/** Said, not refused: a layer may be declared ahead of its code (ADR-0021). */
+function unmatchedNote(selectors: readonly UnmatchedSelector[]): string[] {
+  if (selectors.length === 0) return [];
+  const one = selectors.length === 1;
+  const named = selectors.slice(0, MAX_NAMED).map((s) => `${selectorLabel(s)} (line ${s.line})`).join(", ");
+  const more = selectors.length > MAX_NAMED ? ` and ${selectors.length - MAX_NAMED} more` : "";
+  return [
+    `${plural(selectors.length, "selector")} in ${BLUEPRINT_FILE} ${one ? "matches" : "match"} no class: ${named}${more}. ` +
+      `${one ? "Its" : "Their"} rules check nothing there, so violations ${one ? "it" : "they"} would show are not frozen; check ${one ? "it" : "them"} before committing the file.`,
+  ];
+}
 
 /** Writes the root's blueprint-baseline.json from its violations now, unless blueprint.yml is missing or has problems. */
 export async function writeBaseline(root: string, options: AnalysisOptions = {}): Promise<CommandResult> {
@@ -42,7 +58,7 @@ export async function writeBaseline(root: string, options: AnalysisOptions = {})
   const written = `Wrote ${BASELINE_FILE}: ${plural(keys.size, "entry", "entries")} freezing ${plural(violations.length, "violation")}.`;
   // An incomplete graph may hide violations that are frozen out of sight: said, not refused.
   const incomplete = incompleteness(project.graph);
-  const note = incomplete ? [`${incomplete} Violations the analysis did not see are not frozen.`] : [];
+  const note = [...(incomplete ? [`${incomplete} Violations the analysis did not see are not frozen.`] : []), ...unmatchedNote(check.report.unmatchedSelectors)];
   if (!before) return { code: 0, lines: [written, "It is new: commit it with blueprint.yml.", ...note] };
   if (!before.ok) {
     return { code: 0, lines: [written, `The previous file could not be used (${before.problem}), so it was overwritten and what was added or removed is not counted.`, ...note] };

@@ -5,7 +5,7 @@ import type { DependencyGraph } from "../graph.ts";
 import { applyBaseline, BASELINE_FILE, type BaselineApplication, type BaselineEntry, type BaselineResult, describeEntry } from "../rules/baseline.ts";
 import type { Blueprint, ConfigProblem, IgnoreEntry } from "../rules/config.ts";
 import { UNASSIGNED_RULE } from "../rules/config.ts";
-import { checkRules, type CycleEdge, type CycleViolation, type DependencyViolation, type RuleReport, type UnassignedViolation, type Violation } from "../rules/engine.ts";
+import { checkRules, type CycleEdge, type CycleViolation, type DependencyViolation, type RuleReport, type UnassignedViolation, type UnmatchedSelector, type Violation } from "../rules/engine.ts";
 import { namespaceMatcher, namespacePatternError } from "../rules/pattern.ts";
 import {
   byList,
@@ -239,13 +239,50 @@ function unassignedSections(violations: readonly UnassignedViolation[], axis: st
     });
 }
 
-function staleGroup(entries: readonly IgnoreEntry[]): OutputGroup {
+/** `layer "domain"`, `module "order"`, or `from of rule "pure-domain"`: a selector by where it is written. */
+export const selectorLabel = (s: UnmatchedSelector) => (s.kind === "from" ? `from of rule ${quote(s.name)}` : `${s.kind} ${quote(s.name)}`);
+
+const selectorText = ({ selector }: UnmatchedSelector) =>
+  (["packages", "annotations", "classNames"] as const)
+    .filter((key) => selector[key].length > 0)
+    .map((key) => `${key}=${clip(JSON.stringify(selector[key]), 150)}`)
+    .join(" ");
+
+function unmatchedGroup(selectors: readonly UnmatchedSelector[]): OutputGroup {
+  return {
+    name: "unmatched selectors",
+    // Both readings are said: an agent must not drop a layer declared ahead of its code (ADR-0021).
+    head:
+      selectors.length === 1
+        ? `unmatched selectors: 1 selector in ${FILE} matches no class, so the rules that use it check nothing there. Fix its patterns if a package was renamed or mistyped; leave it if the package is yet to be written.`
+        : `unmatched selectors: ${selectors.length} selectors in ${FILE} match no class, so the rules that use them check nothing there. Fix their patterns if a package was renamed or mistyped; leave them if the packages are yet to be written.`,
+    sections: [
+      {
+        head: `${FILE} selectors that matched no class`,
+        items: selectors.map((s) => ({
+          label: `line ${s.line}: ${selectorLabel(s)} ${selectorText(s)}${s.kind === "from" ? "" : ` (used by: ${clip(s.rules.join(", "), 150)})`}`,
+        })),
+      },
+    ],
+  };
+}
+
+/** How many of the stale entries belong to a rule that uses an unmatched selector, and so may only look stale. */
+const maybeHidden = (entries: readonly { rule: string }[], unmatched: readonly UnmatchedSelector[]) =>
+  entries.filter((e) => unmatched.some((s) => s.rules.includes(e.rule))).length;
+/** "it belongs to a rule that uses one", for `n` of `total` entries. */
+const belongs = (n: number, total: number) =>
+  total === 1 ? "it belongs to a rule that uses one" : n === 1 ? "1 of these belongs to a rule that uses one" : `${n} of these belong to a rule that uses one`;
+
+function staleGroup(entries: readonly IgnoreEntry[], unmatched: readonly UnmatchedSelector[]): OutputGroup {
+  const hidden = maybeHidden(entries, unmatched);
+  const check = hidden > 0 ? ` Check the unmatched selectors first: ${belongs(hidden, entries.length)}, and may only look stale.` : "";
   return {
     name: "stale ignores",
     head:
-      entries.length === 1
+      (entries.length === 1
         ? `stale ignores: 1 exception in ${FILE} silences nothing; remove it or fix its patterns (it may hide the next real violation).`
-        : `stale ignores: ${entries.length} exceptions in ${FILE} silence nothing; remove them or fix their patterns (they may hide the next real violation).`,
+        : `stale ignores: ${entries.length} exceptions in ${FILE} silence nothing; remove them or fix their patterns (they may hide the next real violation).`) + check,
     sections: [
       {
         head: `${FILE} ignore entries that matched no violation`,
@@ -257,12 +294,18 @@ function staleGroup(entries: readonly IgnoreEntry[]): OutputGroup {
   };
 }
 
-function staleBaselineGroup(entries: readonly BaselineEntry[]): OutputGroup {
+function staleBaselineGroup(entries: readonly BaselineEntry[], unmatched: readonly UnmatchedSelector[]): OutputGroup {
   const one = entries.length === 1;
+  const hidden = maybeHidden(entries, unmatched);
+  const check =
+    hidden > 0
+      ? `Check the unmatched selectors first, and do not have the baseline command run again before that: ${belongs(hidden, entries.length)}, so ${hidden === 1 ? "its violation" : "their violations"} may still be there. `
+      : "";
   return {
     name: "stale baseline entries",
     head:
       `stale baseline entries: ${plural(entries.length, "entry", "entries")} in ${BASELINE_FILE} ${one ? "matches" : "match"} no violation (fixed, or its rule changed). ` +
+      check +
       `Tell the user: running the baseline command again drops ${one ? "it" : "them"}, and freezes every new violation too.`,
     sections: [{ head: `${BASELINE_FILE} entries that matched no violation`, items: entries.map((e) => ({ label: describeEntry(e) })) }],
   };
@@ -356,11 +399,14 @@ function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery, ba
     return group;
   });
 
-  // Stale exceptions are about the rule file, not the code: shown unless the call narrows to code.
+  // Notices about the rule files, not the code: shown unless the call narrows to code. The unmatched
+  // selectors come first, since they may be why the entries after them look stale (ADR-0021).
+  const unmatched = report.unmatchedSelectors.filter((s) => q.rules.length === 0 || s.rules.some((r) => q.rules.includes(r)));
+  if (unmatched.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(unmatchedGroup(unmatched));
   const stale = report.staleIgnores.filter((e) => q.rules.length === 0 || q.rules.includes(e.rule));
-  if (stale.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(staleGroup(stale));
+  if (stale.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(staleGroup(stale, unmatched));
   const staleEntries = (applied?.stale ?? []).filter((e) => q.rules.length === 0 || q.rules.includes(e.rule));
-  if (staleEntries.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(staleBaselineGroup(staleEntries));
+  if (staleEntries.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(staleBaselineGroup(staleEntries, unmatched));
 
   // With a baseline the count is of new violations, and the frozen ones are said apart.
   const counted = applied ? applied.fresh : report.violations;
@@ -371,6 +417,7 @@ function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery, ba
   const extras = [
     report.suppressed > 0 ? `${report.suppressed} suppressed by ignore` : "",
     report.scope.outOfScope > 0 ? `${report.scope.outOfScope} outside basePackage` : "",
+    report.unmatchedSelectors.length > 0 ? `${plural(report.unmatchedSelectors.length, "selector")} ${report.unmatchedSelectors.length === 1 ? "matches" : "match"} no class` : "",
     report.staleIgnores.length > 0 ? plural(report.staleIgnores.length, "stale ignore") : "",
     applied && applied.frozen.length > 0
       ? `${applied.frozen.length} frozen by ${BASELINE_FILE}${q.baseline === "new" ? ' (baseline="all" lists them)' : ""}`
