@@ -349,6 +349,23 @@ describe("compareWithBase", () => {
     assert.deepEqual(ids(r.comparison.types.added), []);
     assert.equal(r.changedFiles, 0);
   });
+
+  test("a basePackage whose classes all sit in a submodule is no problem in blueprint.yml (ADR-0021)", async () => {
+    const repo = newRepo();
+    write(repo, "blueprint.yml", BLUEPRINT);
+    write(repo, "src/main/java/com/tool/Tool.java", "package com.tool;\npublic class Tool {}\n");
+    commit(repo, "base");
+    git(repo, "update-index", "--add", "--cacheinfo", `160000,${git(repo, "rev-parse", "HEAD")},lib`);
+    git(repo, "commit", "-q", "-m", "submodule");
+    // Not checked out: nothing is left out of the comparison, so a basePackage without classes is a problem.
+    const missing = ok(await compareWithBase(repo, "HEAD")).comparison.violations;
+    assert.ok("unavailable" in missing && missing.unavailable === "current");
+
+    write(repo, `lib/${J}/domain/Order.java`, "package com.shop.domain;\npublic class Order {}\n");
+    const { baseGraph, currentGraph, comparison, ...subject } = ok(await compareWithBase(repo, "HEAD"));
+    assert.ok(!("unavailable" in comparison.violations), JSON.stringify(comparison.violations));
+    assert.match(renderComparison(subject, baseGraph, currentGraph, comparison).text, /no architectural change \(types, package dependencies and violations are the same\)\./);
+  });
 });
 
 describe("git failures", () => {

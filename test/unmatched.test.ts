@@ -91,6 +91,13 @@ describe("selectors that match no class (ADR-0021)", () => {
     assert.deepEqual(await unmatched(from), ["8 layer infrastructure (dir, pure)"]);
   });
 
+  test("a forbidden rule that names a layer does not use the module of the same name", async () => {
+    const modules = 'modules:\n  infrastructure: { packages: ["com.shop.infra.."] }\nrules:\n';
+    const named = (end: string) => edited(["rules:\n", modules], ['from: { packages: ["..domain.."] }', `from: { ${end}: infrastructure }`]);
+    assert.deepEqual(await unmatched(named("layer")), []);
+    assert.deepEqual(await unmatched(named("module")), ["10 module infrastructure (pure)"]);
+  });
+
   test("a rule that is off uses nothing, and reporting unassigned classes is no use", async () => {
     assert.deepEqual(await unmatched(edited(LAYER_TYPO, ["id: dir,", "id: dir, severity: off,"])), []);
     assert.deepEqual(await unmatched(edited(['from: { packages: ["..domain.."]', 'from: { packages: ["..domian.."]'], ["id: pure,", "id: pure, severity: off,"])), []);
@@ -152,6 +159,19 @@ describe("unmatched selectors in detect_architecture_violation (ADR-0021)", () =
     ]);
   });
 
+  test("with classes outside basePackage, the head says where none was matched", async () => {
+    // The controller package exists, but outside basePackage: neither renamed nor yet to be written.
+    const text = await render(project(edited(["basePackage: com.shop", "basePackage: com.shop.order.service"])));
+    assert.match(firstLine(text), /; 3 outside basePackage; 4 selectors match no class\.$/);
+    assert.ok(
+      text.includes(
+        "## unmatched selectors: 4 selectors in blueprint.yml match no class inside basePackage, so the rules that use them check nothing there. " +
+          "Fix their patterns if a package was renamed or mistyped, or if it lies outside basePackage; leave them if the packages are yet to be written.",
+      ),
+      text,
+    );
+  });
+
   test("narrowing: hidden by packages and severity, and by rules that do not use it", async () => {
     const root = project(edited(LAYER_TYPO));
     const shows = async (query: ViolationQuery) => (await render(root, query)).includes("## unmatched selectors");
@@ -190,6 +210,7 @@ describe("unmatched selectors in detect_architecture_violation (ADR-0021)", () =
     const broken = await render(project(edited(LAYER_TYPO) + ignore));
     assert.match(broken, /## stale ignores: 2 exceptions/);
     assert.ok(broken.includes(NOTE), broken);
+    assert.ok(broken.indexOf("## unmatched selectors") < broken.indexOf("## stale ignores"));
     const correct = await render(project(RULES + ignore));
     assert.match(correct, /## stale ignores: 1 exception/);
     assert.ok(!correct.includes("unmatched selectors"), correct);

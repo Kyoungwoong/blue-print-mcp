@@ -77,7 +77,8 @@ export async function compareWithBase(root: string, base: string, options: Compa
     const resolved = await resolveBase(root, base, options.commit);
     const tree = await listTree(resolved);
     const submodules = tree.filter((f) => f.kind === "submodule").map((f) => f.path);
-    const current = withoutSubmodules(loadProjectFiles(root, options), submodules);
+    const whole = loadProjectFiles(root, options);
+    const current = withoutSubmodules(whole, submodules);
 
     // Whether the scope applies is the current side's call (ADR-0018): at the base it only filters.
     const blueprint = current.blueprint?.ok ? current.blueprint.blueprint : undefined;
@@ -99,7 +100,10 @@ export async function compareWithBase(root: string, base: string, options: Compa
     let currentCheck: RuleCheck | undefined;
     let baseCheck: RuleCheck | undefined;
     if (current.blueprint) {
-      currentCheck = blueprint ? checkRules(currentGraph, blueprint) : { ok: false, problems: current.blueprint.ok ? [] : current.blueprint.problems };
+      // The classes of basePackage may all sit in a submodule left out above. That is no problem in
+      // blueprint.yml: detect_architecture_violation, which sees them, reports a real one (ADR-0021).
+      const leftOut = current.selected.length < whole.selected.length;
+      currentCheck = blueprint ? checkRules(currentGraph, blueprint, { allowEmptyBasePackage: leftOut }) : { ok: false, problems: current.blueprint.ok ? [] : current.blueprint.problems };
       // As with the scope, an empty basePackage is no problem at the base: it may not have existed yet (ADR-0021).
       if (blueprint) baseCheck = checkRules(baseGraph, blueprint, { allowEmptyBasePackage: true });
     }

@@ -248,14 +248,17 @@ const selectorText = ({ selector }: UnmatchedSelector) =>
     .map((key) => `${key}=${clip(JSON.stringify(selector[key]), 150)}`)
     .join(" ");
 
-function unmatchedGroup(selectors: readonly UnmatchedSelector[]): OutputGroup {
+function unmatchedGroup(selectors: readonly UnmatchedSelector[], outOfScope: number): OutputGroup {
+  // A package outside basePackage is there, but its classes are not judged: say where none matched.
+  const where = outOfScope > 0 ? " inside basePackage" : "";
+  const why = outOfScope > 0 ? "renamed or mistyped, or if it lies outside basePackage" : "renamed or mistyped";
   return {
     name: "unmatched selectors",
     // Both readings are said: an agent must not drop a layer declared ahead of its code (ADR-0021).
     head:
       selectors.length === 1
-        ? `unmatched selectors: 1 selector in ${FILE} matches no class, so the rules that use it check nothing there. Fix its patterns if a package was renamed or mistyped; leave it if the package is yet to be written.`
-        : `unmatched selectors: ${selectors.length} selectors in ${FILE} match no class, so the rules that use them check nothing there. Fix their patterns if a package was renamed or mistyped; leave them if the packages are yet to be written.`,
+        ? `unmatched selectors: 1 selector in ${FILE} matches no class${where}, so the rules that use it check nothing there. Fix its patterns if a package was ${why}; leave it if the package is yet to be written.`
+        : `unmatched selectors: ${selectors.length} selectors in ${FILE} match no class${where}, so the rules that use them check nothing there. Fix their patterns if a package was ${why}; leave them if the packages are yet to be written.`,
     sections: [
       {
         head: `${FILE} selectors that matched no class`,
@@ -402,7 +405,7 @@ function build(graph: DependencyGraph, report: RuleReport, q: EffectiveQuery, ba
   // Notices about the rule files, not the code: shown unless the call narrows to code. The unmatched
   // selectors come first, since they may be why the entries after them look stale (ADR-0021).
   const unmatched = report.unmatchedSelectors.filter((s) => q.rules.length === 0 || s.rules.some((r) => q.rules.includes(r)));
-  if (unmatched.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(unmatchedGroup(unmatched));
+  if (unmatched.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(unmatchedGroup(unmatched, report.scope.outOfScope));
   const stale = report.staleIgnores.filter((e) => q.rules.length === 0 || q.rules.includes(e.rule));
   if (stale.length > 0 && q.severity === "all" && q.namespaces.length === 0) groups.push(staleGroup(stale, unmatched));
   const staleEntries = (applied?.stale ?? []).filter((e) => q.rules.length === 0 || q.rules.includes(e.rule));
