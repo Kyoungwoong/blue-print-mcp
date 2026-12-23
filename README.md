@@ -131,7 +131,7 @@ Architecture check: 1 violation (1 error, 0 warnings) from 3 rules (2 without vi
 
 ## 자세한 사용법
 
-도구는 그 디렉터리만 읽고, 경로를 매개변수로 받지 않습니다 ([ADR-0008](docs/adr/0008-mcp-server-adapter.md)).
+도구는 서버를 등록할 때 정한 디렉터리만 읽고, 다른 디렉터리의 경로를 매개변수로 받지 않습니다 ([ADR-0008](docs/adr/0008-mcp-server-adapter.md)).
 
 그 디렉터리의 루트에 `blueprint.yml`이 있으면 규칙을 검사하고, **도구는 모두 `project.sourceRoots`와 `exclude` 범위의 `.java`만 분석합니다**(`analyze_change_impact`만 테스트 소스를 더합니다). 둘 다 쓰지 않으면 모든 깊이의 `src/main/java`(`**/src/main/java`)에서 테스트 소스(`**/src/test/**`)와 Gradle `buildSrc`를 뺀 범위이므로, 단일 모듈과 멀티 모듈 모두 그대로 동작합니다. `sourceRoots`나 `exclude`를 쓰면 그 범위가 그대로 쓰이고 기본 제외는 적용되지 않으니, 필요하면 함께 적습니다([ADR-0012](docs/adr/0012-default-source-roots.md)). 범위 안에 `.java`가 하나도 없거나, `.java`가 있는 디렉터리에 하나도 맞지 않는 `sourceRoots` 항목이 있으면 설정 오류로 알려 줍니다. 범위 밖에 `src/main/java`가 있으면 오류에 그 위치를 함께 씁니다. `blueprint.yml`이 없거나, 문법이나 범위에 문제가 있어 범위를 적용할 수 없으면 `get_dependency_graph`는 테스트 코드까지 루트 전체를 분석하고, 첫 줄에 그 수를 씁니다(예: `504 source types (172 in test code)`). `blueprint.yml`의 범위에 테스트를 넣은 때도 씁니다. 여기서 테스트로 세는 것은 `src/test/java`의 파일(아래 `analyze_change_impact`의 테스트 소스와 같은 기준)이고, `src/integrationTest/java`처럼 이름이 다른 폴더의 타입은 분석 범위에 있어도 이 수에는 들지 않습니다. 규칙 파일 문법은 [ADR-0003](docs/adr/0003-rule-file-format.md), 범위와 출력은 [ADR-0010](docs/adr/0010-detect-violation-tool.md)을 봅니다.
 
@@ -225,7 +225,7 @@ MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 �
 
 ## 제공하는 MCP Tool
 
-| Tool | 기능 | 우선순위 |
+| Tool | 기능 | 추가된 단계 |
 |---|---|---|
 | `get_dependency_graph` | 패키지·클래스 의존관계 조회 | Phase 2 (제공 중) |
 | `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 (제공 중) |
