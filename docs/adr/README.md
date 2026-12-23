@@ -6,7 +6,7 @@
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | 설계 결정을 ADR로 기록한다 | Accepted |
 | [0002](0002-java-target-typescript-implementation.md) | 분석 대상은 Java, 구현 언어는 TypeScript | Accepted |
-| [0003](0003-rule-file-format.md) | 아키텍처 규칙 파일 형식 (`blueprint.yml`) | Accepted (일부 [0012](0012-default-source-roots.md)로 대체) |
+| [0003](0003-rule-file-format.md) | 아키텍처 규칙 파일 형식 (`blueprint.yml`) | Accepted (일부 [0012](0012-default-source-roots.md), [0019](0019-drop-analyze-architecture.md)로 대체) |
 | [0004](0004-java-parser-web-tree-sitter.md) | Java 파서로 web-tree-sitter(WASM)를 쓴다 | Accepted |
 | [0005](0005-verification-with-real-projects.md) | 합성 fixture로 테스트하고, 로컬 실제 프로젝트로 벤치마크한다 | Accepted |
 | [0006](0006-dependency-graph-model.md) | 의존성 그래프는 최상위 타입 단위 노드와 집계된 간선으로 표현한다 | Accepted |
@@ -22,7 +22,4 @@
 | [0016](0016-violation-baseline.md) | 기준선은 규칙이 판정한 단위의 키(의존은 타입 쌍, 순환은 그 수준의 간선)로 기존 위반을 `blueprint-baseline.json`에 동결하고, 사람이 CLI로 만들며, 도구와 hook은 새 위반만 보여 준다 | Accepted |
 | [0017](0017-analysis-cache.md) | 분석 캐시는 파일별 추출 사실을 내용 해시로 `.blueprint/cache/`의 파일 하나에 담고, 파서·문법·추출기의 지문으로 무효화하며, 한 실행 안에서는 파일을 한 번만 읽고 파싱한다 | Accepted |
 | [0018](0018-compare-architecture.md) | `compare_architecture`는 git 기준 시점(merge-base)을 그때 분석해 지금 작업 트리와 비교하고, 생기거나 사라진 패키지 의존·타입·위반을 지금 규칙으로 돌려준다. 스냅샷 파일은 만들지 않는다 | Accepted |
-
-## 작성 예정
-
-- `analyze_architecture` (Phase 4 4단계, ADR-0015)
+| [0019](0019-drop-analyze-architecture.md) | `analyze_architecture`는 만들지 않는다. 프로젝트 요약은 기존 도구로 충분하므로 Phase 4는 `compare_architecture`로 끝낸다 | Accepted |

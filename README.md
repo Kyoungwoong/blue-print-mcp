@@ -2,7 +2,7 @@
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
 
-**상태:** Phase 3 완료, Phase 4 진행 중. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`, `compare_architecture`를 stdio 서버로 제공하고, Claude Code hook으로 편집한 턴의 끝에 위반과 돌려 볼 테스트를 알려 줍니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
+**상태:** Phase 4 완료. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`, `compare_architecture`를 stdio 서버로 제공하고, Claude Code hook으로 편집한 턴의 끝에 위반과 돌려 볼 테스트를 알려 줍니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
 
 ---
 
@@ -147,7 +147,6 @@ MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 �
 | `detect_architecture_violation` | 사용자 정의 규칙 위반 탐지 | Phase 2 (제공 중) |
 | `analyze_change_impact` | 바뀐 파일 목록에서 영향받는 타입과 돌려 볼 테스트 찾기 | Phase 3 (제공 중) |
 | `compare_architecture` | git 기준(merge-base)과 작업 트리의 구조 비교 | Phase 4 (제공 중) |
-| `analyze_architecture` | 위 결과를 묶은 프로젝트 아키텍처 요약 | Phase 4 |
 | `check_document_drift` | 설계 문서와 실제 구현 간 불일치 확인 | Phase 5 |
 
 ---
@@ -171,7 +170,7 @@ MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 �
 - [x] **Phase 1**: MCP 없이 핵심 엔진 구현 (Java 파싱 → 의존성 그래프 → 순환 탐지)
 - [x] **Phase 2**: 최소 MCP 서버 (`get_dependency_graph`, `detect_architecture_violation`) + 도그푸딩
 - [x] **Phase 3**: `analyze_change_impact`, 에이전트 hook 연동 + 도그푸딩
-- [ ] **Phase 4** ([ADR-0015](docs/adr/0015-phase4-scope.md)): 기준선(기존 위반 동결, [ADR-0016](docs/adr/0016-violation-baseline.md) 구현됨) → 분석 캐시(파일별 파싱 결과 재사용, [ADR-0017](docs/adr/0017-analysis-cache.md) 구현됨) → `compare_architecture`(git 기준 시점과 작업 트리 비교, [ADR-0018](docs/adr/0018-compare-architecture.md) 구현됨) → `analyze_architecture`
+- [x] **Phase 4** ([ADR-0015](docs/adr/0015-phase4-scope.md)): 기준선(기존 위반 동결, [ADR-0016](docs/adr/0016-violation-baseline.md) 구현됨) → 분석 캐시(파일별 파싱 결과 재사용, [ADR-0017](docs/adr/0017-analysis-cache.md) 구현됨) → `compare_architecture`(git 기준 시점과 작업 트리 비교, [ADR-0018](docs/adr/0018-compare-architecture.md) 구현됨). `analyze_architecture`는 기존 도구로 충분해 만들지 않는다([ADR-0019](docs/adr/0019-drop-analyze-architecture.md))
 - [ ] **Phase 5**: `check_document_drift`
 
 ## 기술 스택
