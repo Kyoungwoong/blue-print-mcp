@@ -25,3 +25,4 @@
 | [0019](0019-drop-analyze-architecture.md) | `analyze_architecture`는 만들지 않는다. 프로젝트 요약은 기존 도구로 충분하므로 Phase 4는 `compare_architecture`로 끝낸다 | Accepted (일부 [0020](0020-drop-check-document-drift.md)으로 대체) |
 | [0020](0020-drop-check-document-drift.md) | `check_document_drift`는 만들지 않는다. 글로 쓴 문서는 에이전트가 기존 도구로 대조하고, 계속 지킬 내용은 `blueprint.yml`에 적는다 | Accepted |
 | [0021](0021-unmatched-selectors.md) | 맞는 클래스가 하나도 없는 레이어·모듈·`forbidden.from`은 위반 검사 결과에 안내로 알리고, 아무 타입도 없는 `basePackage`는 설정 오류로 본다 | Accepted |
+| [0022](0022-npm-package.md) | npm에는 `java-blueprint-mcp`라는 이름으로 배포하고, 실행 명령은 MCP 서버 하나만 둔다 | Proposed |

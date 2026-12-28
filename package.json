@@ -1,8 +1,19 @@
 {
-  "name": "blue-print-mcp",
-  "version": "0.0.0",
-  "private": true,
+  "name": "java-blueprint-mcp",
+  "version": "0.1.0",
   "description": "Static architecture analysis of Java projects for AI coding agents (MCP server)",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "java",
+    "spring",
+    "architecture",
+    "static-analysis",
+    "dependency-graph",
+    "ai-agents"
+  ],
+  "homepage": "https://github.com/Kyoungwoong/blue-print-mcp#readme",
+  "bugs": "https://github.com/Kyoungwoong/blue-print-mcp/issues",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -16,10 +27,11 @@
     ".": "./dist/index.js"
   },
   "bin": {
-    "blue-print-mcp": "./dist/mcp/main.js"
+    "java-blueprint-mcp": "dist/mcp/main.js"
   },
   "files": [
     "dist",
+    "!dist/**/*.map",
     "grammars"
   ],
   "scripts": {
@@ -27,6 +39,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
     "test:hooks": "node --test \".claude/hooks/*.test.mjs\"",
+    "prepublishOnly": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && npm run typecheck && npm run build && npm test && npm run test:hooks",
     "bench": "node bench/run.ts",
     "grammar:update": "node scripts/update-grammar.mjs"
   },

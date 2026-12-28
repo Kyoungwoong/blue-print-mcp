@@ -46,6 +46,9 @@ describe("grammar and runtime (ADR-0004)", () => {
     const [pack] = Object.values(JSON.parse(r.stdout) as Record<string, { files: { path: string }[] }>);
     const files = pack!.files.map((f) => f.path);
     assert.ok(files.includes("grammars/tree-sitter-java.wasm"), files.join("\n"));
+    assert.ok(files.includes("grammars/tree-sitter-java.LICENSE"), "the grammar's licence notice");
+    // Source maps would point to src/, which is not in the package (ADR-0022).
+    assert.deepEqual(files.filter((f) => f.endsWith(".map")), []);
   });
 });
 

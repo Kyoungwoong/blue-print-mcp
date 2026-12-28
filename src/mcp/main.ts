@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Entry point: `blue-print-mcp [project-dir]` serves the MCP tools over stdio (ADR-0008).
+// Entry point: `java-blueprint-mcp [project-dir]` serves the MCP tools over stdio (ADR-0008, ADR-0022).
 // The project directory is fixed here; tools never take a path.
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
@@ -16,7 +16,7 @@ try {
   // reported below
 }
 if (!isDirectory) {
-  process.stderr.write(`blue-print-mcp: not a directory: ${root}\nUsage: blue-print-mcp [project-dir]\n`);
+  process.stderr.write(`blue-print-mcp: not a directory: ${root}\nUsage: java-blueprint-mcp [project-dir]\n`);
   process.exit(1);
 }
 
