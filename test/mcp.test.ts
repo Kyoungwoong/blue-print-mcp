@@ -497,6 +497,6 @@ describe("stdio entry point", () => {
     const run = spawnSync(process.execPath, [main, missing], { encoding: "utf8", input: "" });
     assert.equal(run.status, 1);
     assert.equal(run.stdout, "");
-    assert.equal(run.stderr, `blue-print-mcp: not a directory: ${missing}\nUsage: blue-print-mcp [project-dir]\n`);
+    assert.equal(run.stderr, `blue-print-mcp: not a directory: ${missing}\nUsage: java-blueprint-mcp [project-dir]\n`);
   });
 });

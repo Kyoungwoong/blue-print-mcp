@@ -39,6 +39,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 - `grammars/`: 저장소에 포함한 문법 `.wasm` (ADR-0004). 갱신은 `npm run grammar:update -- <버전>`.
 - `npm test`(엔진, Node의 TS 실행), `npm run typecheck`, `npm run build`, `npm run test:hooks`.
 - `.github/workflows/ci.yml`: PR과 main에서 typecheck, build, `npm test`, `test:hooks`를 Windows·Linux·macOS(Node 24)와 Linux(Node 22.18.0, `engines`의 최소 버전)에서 돌린다. 액션은 커밋 SHA로 고정한다.
+- npm 패키지 이름은 `java-blueprint-mcp`다(ADR-0022. `blue-print-mcp`는 npm의 `blueprint-mcp`와 부호만 달라 쓸 수 없다). `bin`은 MCP 서버 하나이고, `baseline`과 hook은 전역 설치한 파일을 `node`로 실행한다. 아직 배포하지 않았으므로 README에는 `npx` 안내를 넣지 않는다. 배포는 사람이 `npm publish`로 하고, `prepublishOnly`가 `dist/`를 새로 만들어 모두 검사한다.
 - `npm run bench`: `bench/projects.local.json`(gitignore)에 적은 로컬 프로젝트로 벤치마크 (ADR-0005). 출력과 문서에는 A·B·C로만 적는다.
 
 ## 테스트
