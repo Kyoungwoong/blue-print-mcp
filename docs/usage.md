@@ -41,6 +41,7 @@ If there is no `blueprint.yml`, or its syntax or scope is broken so that the sco
 - git is only read (`rev-parse`, `merge-base`, `ls-tree`, `cat-file`). The working tree, the index and branches are not touched, and in a partial clone no objects are downloaded (`--no-lazy-fetch`; if your git is too old to know this option, you are told to upgrade it). If a shallow clone has no common ancestor, you are told to run `git fetch --unshallow`. If a partial clone lacks the objects of the base, you are told to run `git fetch --refetch --no-filter origin` (this downloads the whole history again without a filter; a plain `git fetch` does not fill them in).
 - Files inside submodules that existed at the base, and symbolic links, are not compared. Files of a submodule that the branch adds appear as new types. The analyzed root may be a subdirectory of the repository.
 - The cursor holds the commit that was compared, so if `base` moves while you fetch the next page, the same commit is used (the first line says so). Give the same `base` again with the cursor.
+- In a client that shows [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps), the result also comes as a picture: the packages on both sides of each changed dependency, with new violations in red. Select a new or gone dependency to see the types behind it. It draws up to 40 dependencies. In other clients, such as Claude Code in a terminal, you get the text alone. The text your agent reads is the same in both ([ADR-0023](adr/0023-compare-view.md)).
 
 ## When the rule file does not match the code
 

@@ -19,6 +19,14 @@ AI 코딩 에이전트에게 Java 프로젝트의 구조를 알려 주는 MCP �
 | `analyze_change_impact` | 바뀐 파일의 영향을 받는 타입과 돌려 볼 테스트를 알려 줍니다 |
 | `compare_architecture` | 지금 코드를 브랜치, 태그, 커밋과 비교합니다 |
 
+## 브랜치가 바꾼 구조를 그림으로 보기
+
+에이전트에게 "`main`과 비교해서 구조가 어떻게 바뀌었어?"라고 물으면 그림으로 보여 줍니다. 새로 생기거나 사라진 패키지 의존이 나오고, 규칙을 어긴 의존은 빨간색으로 표시됩니다. 새로 생기거나 사라진 의존을 고르면 근거가 된 클래스가 보입니다.
+
+![main 이후 바뀐 패키지 의존. 새 위반 2개는 빨간색, 새 의존은 파란색, 사라진 의존은 주황색 점선](https://raw.githubusercontent.com/Kyoungwoong/blue-print-mcp/main/docs/images/compare.png)
+
+그림은 Claude 데스크톱 앱처럼 [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps)를 지원하는 클라이언트에서 나옵니다. 터미널의 Claude Code처럼 지원하지 않는 곳에서는 같은 비교를 글로 보여 줍니다.
+
 ## 시작하기
 
 Node.js 22.18 이상이 필요합니다. `compare_architecture`에는 git도 필요합니다.

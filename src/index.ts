@@ -110,6 +110,8 @@ export { reportChanges } from "./change-report.ts";
 export { compareArchitecture } from "./core/compare.ts";
 export type { ArchitectureComparison, NamespaceChange, NamespaceShift, ViolationComparison } from "./core/compare.ts";
 export { baseParameterError, cursorCommit, MAX_BASE_LENGTH, renderComparison, renderGitError } from "./core/output/compare-view.ts";
+export { comparisonPicture, PICTURE_LIMITS } from "./core/output/compare-picture.ts";
+export type { ComparisonPicture, PairState, PicturePair, PictureViolation } from "./core/output/compare-picture.ts";
 export type { CompareOutputOptions, CompareQuery, CompareSection, CompareSubject } from "./core/output/compare-view.ts";
 export { baseError, GitFailure, isCommitId, listTree, readBlobs, resolveBase } from "./git.ts";
 export type { GitError, GitErrorKind, ResolvedBase, TreeFile } from "./git.ts";

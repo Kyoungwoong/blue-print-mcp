@@ -1,6 +1,6 @@
 {
   "name": "java-blueprint-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Static architecture analysis of Java projects for AI coding agents (MCP server)",
   "keywords": [
     "mcp",
@@ -32,7 +32,8 @@
   "files": [
     "dist",
     "!dist/**/*.map",
-    "grammars"
+    "grammars",
+    "views"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -51,6 +52,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
     "@types/node": "26.6.12",
     "typescript": "7.1.2"
   }

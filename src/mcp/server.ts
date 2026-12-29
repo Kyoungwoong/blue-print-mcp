@@ -11,6 +11,7 @@ import {
   baseParameterError,
   changedFilesError,
   compareWithBase,
+  comparisonPicture,
   type CompareOutputOptions,
   cursorCommit,
   type GitError,
@@ -36,6 +37,7 @@ import {
   renderViolations,
   type ViolationOutputOptions,
 } from "../index.ts";
+import { COMPARE_APP_DATA, compareAppToolMeta, registerCompareApp } from "./compare-app.ts";
 
 const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { name: string; version: string };
 
@@ -302,6 +304,7 @@ export function createServer(options: ServerOptions): McpServer {
       description: COMPARE_DESCRIPTION,
       inputSchema: compareInput,
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      _meta: compareAppToolMeta,
     },
     async (args) => {
       const bad = baseParameterError(args.base);
@@ -317,9 +320,14 @@ export function createServer(options: ServerOptions): McpServer {
       if (args.budget !== undefined) request.budget = args.budget;
       if (args.cursor !== undefined) request.cursor = args.cursor;
       const { baseGraph, currentGraph, comparison, ...subject } = compared;
-      return toResult(renderComparison(subject, baseGraph, currentGraph, comparison, request));
+      const output = renderComparison(subject, baseGraph, currentGraph, comparison, request);
+      if (!output.ok) return toResult(output);
+      // For the page only (ADR-0023); a next page of the text gets no second picture.
+      const data = args.cursor !== undefined ? { continued: true } : comparisonPicture(subject, baseGraph, currentGraph, comparison, args.namespaces);
+      return { ...toResult(output), _meta: { [COMPARE_APP_DATA]: data } };
     },
   );
+  registerCompareApp(server);
 
   return server;
 }
