@@ -19,6 +19,14 @@ It reads the source directly, so you don't need a build or a JDK. The npm packag
 | `analyze_change_impact` | Lists the types affected by changed files, and the tests to run |
 | `compare_architecture` | Compares the current code with a branch, tag or commit |
 
+## See what a branch changes
+
+Ask your agent "How has the architecture changed since `main`?" and see it as a picture: new and removed package dependencies, with the ones that break your rules in red. Select a line to see the classes behind it.
+
+![Package dependencies that changed since main: two new violations in red, new dependencies in blue, one removed dependency as a dashed orange line](https://raw.githubusercontent.com/Kyoungwoong/blue-print-mcp/main/docs/images/compare.png)
+
+The picture appears in clients that support [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps), such as the Claude desktop app. Elsewhere, for example in Claude Code in a terminal, you get the same comparison as text.
+
 ## Getting started
 
 You need Node.js 22.18 or later. `compare_architecture` also needs git.
