@@ -39,7 +39,7 @@
 - git은 읽기만 합니다(`rev-parse`, `merge-base`, `ls-tree`, `cat-file`). 작업 트리, 인덱스, 브랜치를 건드리지 않고, partial clone에서도 객체를 내려받지 않습니다(`--no-lazy-fetch`. 이 옵션을 모르는 오래된 git이면 git을 올리라고 알립니다). 얕은 클론이라 공통 조상이 없으면 `git fetch --unshallow`를, partial clone에 기준 시점의 객체가 없으면 `git fetch --refetch --no-filter origin`을 안내합니다(필터 없이 이력 전체를 다시 받습니다. 그냥 `git fetch`로는 채워지지 않습니다).
 - 기준 시점에 있던 서브모듈 안의 파일과 심볼릭 링크는 비교하지 않습니다. 브랜치에서 새로 추가한 서브모듈의 파일은 새 타입으로 나옵니다. 분석 루트가 저장소의 하위 디렉터리여도 됩니다.
 - 커서에는 비교한 커밋이 들어 있어, 다음 쪽을 받는 사이 `base`가 움직여도 같은 커밋과 비교합니다(첫 줄에 알립니다). 커서와 함께 같은 `base`를 다시 줍니다.
-- [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps)를 보여 주는 클라이언트에서는 결과가 그림으로도 나옵니다. 바뀐 의존마다 양쪽 패키지를 선으로 잇고, 새 위반은 빨간색으로 표시합니다. 선을 고르면 근거가 된 타입이 보입니다. 의존은 40개까지 그립니다. 터미널의 Claude Code처럼 화면이 없는 곳에서는 글만 나옵니다. 에이전트가 읽는 글은 양쪽이 같습니다([ADR-0023](adr/0023-compare-view.md)).
+- [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps)를 보여 주는 클라이언트에서는 결과가 그림으로도 나옵니다. 바뀐 의존마다 양쪽 패키지를 선으로 잇고, 새 위반은 빨간색으로 표시합니다. 새로 생기거나 사라진 의존을 고르면 근거가 된 타입이 보입니다. 의존은 40개까지 그립니다. 터미널의 Claude Code처럼 화면이 없는 곳에서는 글만 나옵니다. 에이전트가 읽는 글은 양쪽이 같습니다([ADR-0023](adr/0023-compare-view.md)).
 
 ## 규칙 파일이 코드와 어긋났을 때
 

@@ -247,7 +247,7 @@ function show(data) {
       el("ul", { class: "nodes" }, ...rightItems),
     );
     const detail = el("div", { class: "detail", "aria-live": "polite" });
-    const hint = () => detail.replaceChildren(el("span", { class: "muted" }, "Select a line to see the types behind it."));
+    const hint = () => detail.replaceChildren(el("span", { class: "muted" }, "Select a new or gone dependency to see the types behind it."));
     let picked;
     const mark = (line) => {
       graph.classList.toggle("picked", line !== undefined);
@@ -265,7 +265,7 @@ function show(data) {
       const p = line.pair;
       const list = el("ul", {}, ...p.types.map((t) => el("li", {}, el("code", {}, `${short(t.from)} → ${short(t.to)}`), t.at ? el("div", { class: "muted small name" }, t.at) : undefined)));
       if (p.moreTypes > 0) list.append(el("li", { class: "muted small" }, `and ${p.moreTypes} more`));
-      detail.replaceChildren(el("code", {}, `${short(p.from)} → ${short(p.to)}`), el("div", { class: "muted small" }, words(p)), ...(p.types.length > 0 ? [list] : []));
+      detail.replaceChildren(el("code", {}, `${short(p.from)} → ${short(p.to)}`), el("div", { class: "muted small" }, words(p)), p.types.length > 0 ? list : el("div", { class: "muted small" }, "Types are listed for new and gone dependencies only."));
     };
     for (const line of plan.lines) {
       const kind = style(line.pair);

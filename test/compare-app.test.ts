@@ -156,6 +156,35 @@ describe("comparisonPicture", () => {
     assert.match(p.violations[0]!.what, /^com\.shop\.a -> com\.shop\.b -> com\.shop\.a$/);
   });
 
+  // A cycle stays in the selection when one of its packages is wanted, so its other edges are drawn too.
+  test("narrowed to one package of a new cycle, its other dependencies keep what really changed", () => {
+    for (const level of ["package", "class"]) {
+      const rules = `version: 1\nproject:\n  basePackage: com.shop\nrules:\n  - id: no-cycles\n    type: no-cycles\n    level: ${level}\n    reason: No cycles.\n`;
+      const c = comparison(
+        graph("com.shop.c.C -> com.shop.a.A", "com.shop.b.B -> com.shop.c.C", "com.shop.b.B"),
+        graph("com.shop.c.C -> com.shop.a.A", "com.shop.b.B -> com.shop.c.C", "com.shop.a.A -> com.shop.b.B", "com.shop.a.A -> com.shop.b.B2"),
+        rules,
+      );
+      const p = pictureOf(c, ["com.shop.c"]);
+      assert.deepEqual(p.pairs.map((x) => [x.from, x.to, x.state, x.plus, x.types.length, x.violations]), [
+        ["com.shop.a", "com.shop.b", "added", 2, 2, 1],
+        ["com.shop.b", "com.shop.c", "same", 0, 0, 1],
+        ["com.shop.c", "com.shop.a", "same", 0, 0, 1],
+      ], level);
+      // The counts stay the narrowed text's: a -> b touches no wanted package.
+      assert.equal(p.counts.packages.added, 0);
+
+      // The same edge when both points have it, but with other type dependencies.
+      const shifted = comparison(
+        graph("com.shop.a.A -> com.shop.b.B", "com.shop.b.B -> com.shop.c.C"),
+        graph("com.shop.a.A -> com.shop.b.B", "com.shop.a.A -> com.shop.b.B2", "com.shop.b.B -> com.shop.c.C", "com.shop.c.C -> com.shop.a.A"),
+        rules,
+      );
+      const inside = pictureOf(shifted, ["com.shop.c"]).pairs.find((x) => x.from === "com.shop.a")!;
+      assert.deepEqual([inside.state, inside.plus, inside.minus], ["changed", 1, 0], level);
+    }
+  });
+
   test("without rules the violations are absent, not zero", () => {
     const c = shop();
     const off = pictureOf({ ...c, comparison: compareArchitecture(c.baseGraph, c.currentGraph, undefined, undefined) });

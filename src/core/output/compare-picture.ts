@@ -1,7 +1,7 @@
 // compare_architecture as data for a picture a person looks at (ADR-0023): the package dependencies
 // that changed, the ones new violations sit on, and those violations. Made from the same selection as
 // the text (compare-view.ts), so their numbers agree. Free of MCP: the adapter decides how it travels.
-import type { ArchitectureComparison } from "../compare.ts";
+import type { ArchitectureComparison, NamespaceChange, NamespaceShift } from "../compare.ts";
 import type { Dependency, DependencyGraph, SourceLocation } from "../graph.ts";
 import type { CycleEdge, CycleViolation, ReportedSeverity, Violation } from "../rules/engine.ts";
 import { byString, incompleteness } from "./common.ts";
@@ -112,14 +112,25 @@ export function comparisonPicture(
     pairs.set(keyOf(from, to), pair);
     return pair;
   };
-  for (const c of changes.added) add(c.from, c.to, "added", c.dependencies.length, 0, c.dependencies);
+  const addNew = (c: NamespaceChange) => add(c.from, c.to, "added", c.dependencies.length, 0, c.dependencies);
+  const addShifted = (c: NamespaceShift) => add(c.from, c.to, "changed", c.added, c.removed);
+  for (const c of changes.added) addNew(c);
   for (const c of changes.removed) add(c.from, c.to, "removed", 0, c.dependencies.length, c.dependencies);
-  for (const c of changes.shifted) add(c.from, c.to, "changed", c.added, c.removed);
+  for (const c of changes.shifted) addShifted(c);
+  // A cycle is kept when one of its packages is wanted, so its other edges can be outside the narrowed
+  // changes: what happened to those is looked up in the whole comparison.
+  const outside = (from: string, to: string) => {
+    const here = (c: { from: string; to: string }) => c.from === from && c.to === to;
+    const added = comparison.namespaces.added.find(here);
+    if (added) return addNew(added);
+    const shifted = comparison.namespaces.shifted.find(here);
+    return shifted ? addShifted(shifted) : add(from, to, "same", 0, 0);
+  };
   if ("applied" in v) {
     for (const violation of fresh) {
       // Once per violation, however many of its edges run between the same two packages.
       const on = new Map(pairsOf(violation, changes.namespaceOf, v.applied.isNewEdge).map(([from, to]) => [keyOf(from, to), [from, to] as const]));
-      for (const [key, [from, to]] of on) (pairs.get(key) ?? add(from, to, "same", 0, 0)).violations++;
+      for (const [key, [from, to]] of on) (pairs.get(key) ?? outside(from, to)).violations++;
     }
   }
   const ordered = [...pairs.values()].sort(

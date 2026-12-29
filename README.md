@@ -21,7 +21,7 @@ It reads the source directly, so you don't need a build or a JDK. The npm packag
 
 ## See what a branch changes
 
-Ask your agent "How has the architecture changed since `main`?" and see it as a picture: new and removed package dependencies, with the ones that break your rules in red. Select a line to see the classes behind it.
+Ask your agent "How has the architecture changed since `main`?" and see it as a picture: new and removed package dependencies, with the ones that break your rules in red. Select a new or removed one to see the classes behind it.
 
 ![Package dependencies that changed since main: two new violations in red, new dependencies in blue, one removed dependency as a dashed orange line](https://raw.githubusercontent.com/Kyoungwoong/blue-print-mcp/main/docs/images/compare.png)
 
