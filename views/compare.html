@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<!-- The picture of a compare_architecture result, shown by MCP Apps hosts (ADR-0023). One file, no
+     build step, nothing loaded from outside. Names from the project are only ever set as text. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture changes</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --surface: var(--color-background-primary, light-dark(#ffffff, #191919));
+    --ink: var(--color-text-primary, light-dark(#191919, #efefef));
+    --muted: var(--color-text-secondary, light-dark(#666666, #9c9c9c));
+    --line: var(--color-border-tertiary, light-dark(#e7e7e7, #303030));
+    --added: light-dark(#257de0, #338ced);
+    --removed: light-dark(#f47230, #e76624);
+    --broken: #dc3c3d;
+    --row: 28px;
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--surface); color: var(--ink); font: 14px/1.45 var(--font-sans, system-ui, sans-serif); }
+  [hidden] { display: none !important; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  h2 { margin: 20px 0 6px; font-size: 13px; font-weight: 600; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  code, .name { font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace); font-size: 12px; overflow-wrap: anywhere; }
+  .counts { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 10px 0 0; padding: 0; list-style: none; }
+  .counts b { font-weight: 600; }
+  .counts .bad { color: var(--broken); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 14px 0 8px; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .graph { display: grid; grid-template-columns: minmax(0, 1fr) clamp(56px, 22%, 180px) minmax(0, 1fr); }
+  .graph .title { padding-bottom: 4px; font-size: 12px; color: var(--muted); }
+  .graph .left { text-align: right; }
+  .nodes { margin: 0; padding: 0; list-style: none; }
+  .nodes li { height: var(--row); line-height: var(--row); padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .graph svg { display: block; width: 100%; overflow: visible; }
+  .edge { fill: none; stroke-width: 2; }
+  .edge.added { stroke: var(--added); }
+  .edge.removed { stroke: var(--removed); stroke-dasharray: 5 4; }
+  .edge.changed, .edge.same { stroke: var(--muted); stroke-width: 1.25; }
+  .edge.broken { stroke: var(--broken); stroke-width: 3; }
+  .tip.added { fill: var(--added); }
+  .tip.removed { fill: var(--removed); }
+  .tip.changed, .tip.same { fill: var(--muted); }
+  .tip.broken { fill: var(--broken); }
+  .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; }
+  .mark circle { fill: var(--broken); stroke: var(--surface); stroke-width: 2; }
+  .mark text { fill: #ffffff; font: 700 11px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+  .pair { cursor: pointer; transition: opacity .12s; outline: none; }
+  .pair:focus-visible .hit { stroke: var(--color-ring-primary, var(--added)); stroke-opacity: .3; }
+  .graph.picked .pair:not(.on), .graph.picked li:not(.on) { opacity: .25; }
+  .detail { min-height: 44px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .detail ul, .broken-list { margin: 6px 0 0; padding: 0; list-style: none; }
+  .detail li { padding: 3px 0; }
+  .broken-list li { padding: 8px 0 8px 12px; border-left: 3px solid var(--broken); margin-bottom: 8px; }
+  .tag { font-size: 12px; font-weight: 600; }
+  summary { cursor: pointer; margin-top: 16px; font-size: 13px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); }
+  @media (prefers-reduced-motion: reduce) { .pair { transition: none; } }
+</style>
+</head>
+<body>
+<p id="status" class="muted">Comparing…</p>
+<main id="page" hidden></main>
+
+<script id="bridge">
+// The few MCP Apps messages this page needs (spec 2026-01-26): one request, its answer, the tool's
+// result, theme changes and the closing request. test/compare-app.test.ts runs it against the
+// official host implementation.
+function connectToHost(handlers) {
+  const host = window.parent;
+  const waiting = new Map();
+  let lastId = 0;
+  let ready = false;
+  let lastHeight;
+  const send = (message) => host.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  window.addEventListener("message", (event) => {
+    if (event.source !== host) return;
+    const message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    if (message.method === undefined) {
+      const answer = waiting.get(message.id);
+      waiting.delete(message.id);
+      if (answer) answer(message);
+    } else if (message.id !== undefined) {
+      const known = message.method === "ui/resource-teardown" || message.method === "ping";
+      send({ id: message.id, ...(known ? { result: {} } : { error: { code: -32601, message: "Method not found" } }) });
+    } else if (message.method === "ui/notifications/tool-result") handlers.result(message.params);
+    else if (message.method === "ui/notifications/tool-cancelled") handlers.cancelled();
+    else if (message.method === "ui/notifications/host-context-changed") handlers.context(message.params || {});
+  });
+  const id = ++lastId;
+  waiting.set(id, (message) => {
+    if (message.error) return handlers.failed(message.error.message);
+    handlers.context((message.result && message.result.hostContext) || {});
+    ready = true;
+    send({ method: "ui/notifications/initialized" });
+    handlers.ready();
+  });
+  send({
+    id,
+    method: "ui/initialize",
+    params: { appInfo: { name: "java-blueprint-mcp-compare", version: "1.0.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" },
+  });
+  return {
+    resized: (height) => {
+      if (!ready || height === lastHeight) return;
+      lastHeight = height;
+      send({ method: "ui/notifications/size-changed", params: { height } });
+    },
+  };
+}
+</script>
+
+<script id="model">
+// What to draw, without the DOM: names shortened by their common package, and two columns with every
+// line's ends spread over its rows.
+function commonPackage(names) {
+  const lists = names.filter((n) => n !== "").map((n) => n.split("."));
+  if (lists.length === 0) return "";
+  let depth = Math.min(...lists.map((l) => l.length)) - 1; // every name keeps its last part
+  for (let i = 0; i < depth; i++) if (lists.some((l) => l[i] !== lists[0][i])) depth = i;
+  return lists[0].slice(0, Math.max(0, depth)).join(".");
+}
+
+function layout(pairs, row) {
+  const left = [...new Set(pairs.map((p) => p.from))];
+  const mean = (name) => {
+    const at = pairs.filter((p) => p.to === name).map((p) => left.indexOf(p.from));
+    return at.reduce((a, b) => a + b, 0) / at.length;
+  };
+  const right = [...new Set(pairs.map((p) => p.to))].map((name) => ({ name, at: mean(name) })).sort((a, b) => a.at - b.at).map((x) => x.name);
+  const lines = pairs.map((pair) => ({ pair, l: left.indexOf(pair.from), r: right.indexOf(pair.to), y1: 0, y2: 0 }));
+  const spread = (side, other, y) => {
+    for (const group of Map.groupBy(lines, (x) => x[side]).values()) {
+      group.sort((a, b) => a[other] - b[other]);
+      const step = Math.min(6, (row - 10) / group.length);
+      group.forEach((x, i) => { x[y] = (x[side] + 0.5) * row + (i - (group.length - 1) / 2) * step; });
+    }
+  };
+  spread("l", "r", "y1");
+  spread("r", "l", "y2");
+  return { left, right, lines, height: Math.max(left.length, right.length) * row };
+}
+</script>
+
+<script id="view">
+const DATA = "java-blueprint-mcp/comparison";
+const ROW = 28;
+const page = document.getElementById("page");
+const status = document.getElementById("status");
+const STATES = {
+  added: "new dependency",
+  removed: "gone dependency",
+  changed: "changed inside",
+  same: "unchanged",
+};
+
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, v);
+  node.append(...children.filter((c) => c !== undefined && c !== null));
+  return node;
+}
+function svg(tag, attributes = {}, ...children) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, String(v));
+  node.append(...children);
+  return node;
+}
+const many = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
+function say(text) {
+  page.hidden = true;
+  status.hidden = false;
+  status.textContent = text;
+  fit();
+}
+
+let redraw = () => {};
+/** Draws for the current width and tells the host the height. Called after every change too: a page that is not on screen gets no resize events. */
+function fit() {
+  redraw();
+  host.resized(Math.ceil(document.body.getBoundingClientRect().height));
+}
+
+function show(data) {
+  const { counts, pairs } = data;
+  const prefix = commonPackage(pairs.flatMap((p) => [p.from, p.to]));
+  const short = (name) => (name === "" ? "(default)" : prefix && name.startsWith(prefix + ".") ? name.slice(prefix.length + 1) : name);
+  const path = (text) => text.split(" -> ").map(short).join(" → ");
+  const style = (p) => (p.violations > 0 ? "broken" : p.state);
+  const size = (p) => (p.state === "same" ? "" : [p.plus ? `+${p.plus}` : "", p.minus ? `−${p.minus}` : ""].filter(Boolean).join(" ") + ` ${p.plus + p.minus === 1 ? "type dependency" : "type dependencies"}`);
+  const words = (p) => [STATES[p.state], size(p), p.violations > 0 ? many(p.violations, "new violation") : ""].filter(Boolean).join(", ");
+
+  page.replaceChildren();
+  page.append(el("h1", {}, `Architecture changes since ${data.base}`));
+  page.append(el("p", { class: "muted small" }, `Working tree compared with ${data.commit}. ${many(data.changedFiles, "source file")} changed.${data.namespaces.length > 0 ? ` Only ${data.namespaces.map((n) => n || "(default)").join(", ")}.` : ""}`));
+  const count = (label, value, bad) => el("li", bad ? { class: "bad" } : {}, `${label} `, el("b", {}, value));
+  const v = counts.violations;
+  page.append(
+    el(
+      "ul",
+      { class: "counts" },
+      v ? count("New violations", String(v.new), v.new > 0) : count("Violations", "not compared"),
+      v && v.gone > 0 ? count("Violations gone", String(v.gone)) : undefined,
+      count("Package dependencies", `+${counts.packages.added} −${counts.packages.removed}`),
+      count("Types", `+${counts.types.added} −${counts.types.removed}`),
+    ),
+  );
+  if (data.incomplete) page.append(el("p", { class: "muted small" }, "Some references could not be resolved, so a dependency may be missing."));
+
+  redraw = () => {};
+  if (pairs.length === 0) {
+    page.append(el("p", { class: "muted" }, "No package dependency changed."));
+  } else {
+    const present = new Set(pairs.map(style));
+    const sample = (kind) => svg("svg", { width: 24, height: 10, "aria-hidden": "true" }, svg("line", { x1: 0, y1: 5, x2: 24, y2: 5, class: `edge ${kind}` }));
+    const legend = el("div", { class: "legend" });
+    for (const [kind, label] of [["broken", "new violation"], ["added", STATES.added], ["removed", STATES.removed], ["changed", STATES.changed]]) {
+      if (present.has(kind)) legend.append(el("span", {}, sample(kind), label));
+    }
+    page.append(legend);
+
+    const plan = layout(pairs, ROW);
+    const column = (names) => names.map((n) => el("li", { class: "name", title: n || "(default)" }, short(n)));
+    const leftItems = column(plan.left);
+    const rightItems = column(plan.right);
+    const canvas = svg("svg", { height: plan.height, role: "group", "aria-label": "Package dependencies that changed" });
+    const cell = el("div", {}, canvas);
+    const graph = el(
+      "div",
+      { class: "graph" },
+      el("div", { class: "title left" }, "Package"),
+      el("div", {}),
+      el("div", { class: "title" }, "depends on"),
+      el("ul", { class: "nodes left" }, ...leftItems),
+      cell,
+      el("ul", { class: "nodes" }, ...rightItems),
+    );
+    const detail = el("div", { class: "detail", "aria-live": "polite" });
+    const hint = () => detail.replaceChildren(el("span", { class: "muted" }, "Select a line to see the types behind it."));
+    let picked;
+    const mark = (line) => {
+      graph.classList.toggle("picked", line !== undefined);
+      for (const item of [...leftItems, ...rightItems]) item.classList.remove("on");
+      for (const x of plan.lines) x.group.classList.toggle("on", x === line);
+      if (line) {
+        leftItems[line.l].classList.add("on");
+        rightItems[line.r].classList.add("on");
+      }
+    };
+    const pick = (line) => {
+      picked = picked === line ? undefined : line;
+      mark(picked);
+      if (!picked) return hint();
+      const p = line.pair;
+      const list = el("ul", {}, ...p.types.map((t) => el("li", {}, el("code", {}, `${short(t.from)} → ${short(t.to)}`), t.at ? el("div", { class: "muted small name" }, t.at) : undefined)));
+      if (p.moreTypes > 0) list.append(el("li", { class: "muted small" }, `and ${p.moreTypes} more`));
+      detail.replaceChildren(el("code", {}, `${short(p.from)} → ${short(p.to)}`), el("div", { class: "muted small" }, words(p)), ...(p.types.length > 0 ? [list] : []));
+    };
+    for (const line of plan.lines) {
+      const kind = style(line.pair);
+      line.curve = svg("path", { class: `edge ${kind}` });
+      line.hit = svg("path", { class: "hit" });
+      line.tip = svg("path", { class: `tip ${kind}` });
+      line.mark = kind === "broken" ? svg("g", { class: "mark" }, svg("circle", { r: 8 }), svg("text", {}, "!")) : undefined;
+      line.group = svg("g", { class: "pair", tabindex: 0, role: "button", "aria-label": `${line.pair.from || "(default)"} to ${line.pair.to || "(default)"}: ${words(line.pair)}` }, line.curve, line.tip, line.hit, ...(line.mark ? [line.mark] : []));
+      line.group.addEventListener("click", () => pick(line));
+      line.group.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(line); }
+      });
+      line.group.addEventListener("pointerenter", () => { if (!picked) mark(line); });
+      line.group.addEventListener("pointerleave", () => { if (!picked) mark(undefined); });
+    }
+    // Broken lines last, so they lie on top.
+    canvas.append(...[...plan.lines].sort((a, b) => a.pair.violations - b.pair.violations).map((x) => x.group));
+    page.append(graph);
+    if (data.morePairs > 0) page.append(el("p", { class: "muted small" }, `${many(data.morePairs, "more dependency", "more dependencies")} not drawn. Narrow the comparison to a package to see the rest.`));
+    page.append(detail);
+    hint();
+    redraw = () => {
+      const width = cell.clientWidth;
+      for (const { y1, y2, curve, hit, tip, mark: sign } of plan.lines) {
+        const end = width - 7;
+        const d = `M0 ${y1}C${width / 2} ${y1} ${width / 2} ${y2} ${end} ${y2}`;
+        curve.setAttribute("d", d);
+        hit.setAttribute("d", d);
+        tip.setAttribute("d", `M${end - 1} ${y2 - 4.5}L${width} ${y2}L${end - 1} ${y2 + 4.5}Z`);
+        if (sign) sign.setAttribute("transform", `translate(${width / 2} ${(y1 + y2) / 2})`);
+      }
+    };
+    const rows = pairs.map((p) => el("tr", {}, el("td", { class: "name" }, short(p.from)), el("td", { class: "name" }, short(p.to)), el("td", {}, words(p))));
+    page.append(
+      el(
+        "details",
+        {},
+        el("summary", {}, "Show as a table"),
+        el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Package", "Depends on", "Change"].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, ...rows))),
+      ),
+    );
+    if (prefix) page.append(el("p", { class: "muted small" }, "Names are shortened: all these packages are under ", el("code", {}, prefix), "."));
+  }
+
+  if (data.violations.length > 0) {
+    page.append(el("h2", {}, "New violations"));
+    page.append(
+      el(
+        "ul",
+        { class: "broken-list" },
+        ...data.violations.map((x) =>
+          el(
+            "li",
+            {},
+            el("div", { class: "tag" }, `${x.severity === "error" ? "Error" : "Warning"}: ${x.rule}`),
+            el("code", {}, path(x.what)),
+            x.at ? el("div", { class: "muted small name" }, x.at) : undefined,
+            x.reason ? el("p", { class: "small" }, x.reason) : undefined,
+          ),
+        ),
+      ),
+    );
+    if (data.moreViolations > 0) page.append(el("p", { class: "muted small" }, `and ${data.moreViolations} more in the reply.`));
+  }
+  status.hidden = true;
+  page.hidden = false;
+  fit();
+}
+
+const host = connectToHost({
+  ready: () => fit(),
+  context: (context) => {
+    if (context.theme) document.documentElement.dataset.theme = context.theme;
+    for (const [k, v] of Object.entries((context.styles && context.styles.variables) || {})) if (v) document.documentElement.style.setProperty(k, v);
+  },
+  failed: (message) => say(`This picture could not start: ${message}`),
+  cancelled: () => say("The comparison was cancelled."),
+  result: (result) => {
+    const data = result._meta && result._meta[DATA];
+    const text = ((result.content || []).find((c) => c.type === "text") || {}).text || "";
+    if (data && data.continued) say("This reply continues an earlier one. Its picture is with the first part.");
+    else if (data) show(data);
+    else say(text.split("\n")[0] || "There is nothing to show.");
+  },
+});
+new ResizeObserver(fit).observe(document.body);
+</script>
+</body>
+</html>

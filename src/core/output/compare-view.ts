@@ -2,7 +2,7 @@
 // New violations first, then the violation entries gone, then dependencies between packages that
 // appeared or disappeared (with the type dependencies behind them), then types. Free of git and MCP:
 // it takes the comparison and the two graphs.
-import type { ArchitectureComparison, NamespaceChange } from "../compare.ts";
+import type { ArchitectureComparison, NamespaceChange, NamespaceShift } from "../compare.ts";
 import type { DependencyGraph, TypeNode } from "../graph.ts";
 import { type BaselineEntry, describeEntry, entriesOf, entryKey } from "../rules/baseline.ts";
 import type { Violation } from "../rules/engine.ts";
@@ -180,6 +180,50 @@ function entryNamespaces(e: BaselineEntry, namespaceOf: ReadonlyMap<string, stri
   return [namespaceOf.get(e.from), namespaceOf.get(e.to)].filter((n) => n !== undefined);
 }
 
+/** The part of a comparison that touches some namespaces: what the text and the picture (ADR-0023) both show. */
+export interface SelectedChanges {
+  /** The namespace of every source type at either point. */
+  namespaceOf: ReadonlyMap<string, string>;
+  /** Undefined when the violations were not compared. */
+  violations?: { fresh: Violation[]; stale: BaselineEntry[]; goneViolations: number; already: number };
+  added: NamespaceChange[];
+  removed: NamespaceChange[];
+  shifted: NamespaceShift[];
+  newTypes: TypeNode[];
+  goneTypes: TypeNode[];
+}
+
+/** The changes from or to these namespaces; all of them when none is named. */
+export function selectChanges(base: DependencyGraph, current: DependencyGraph, comparison: ArchitectureComparison, namespaces: readonly string[]): SelectedChanges {
+  const wanted = namespaces.length === 0 ? () => true : (ns: string) => namespaces.includes(ns);
+  const namespaceOf = new Map<string, string>();
+  for (const g of [base, current]) for (const n of g.nodes) if (n.origin === "source" && !namespaceOf.has(n.id)) namespaceOf.set(n.id, n.namespace);
+  const v = comparison.violations;
+  let violations: SelectedChanges["violations"];
+  if ("applied" in v) {
+    const inNamespaces = (x: Violation) =>
+      x.kind === "unassigned" ? wanted(x.namespace) : x.kind === "cycle" ? x.namespaces.some(wanted) : wanted(namespaceOf.get(x.from) ?? "") || wanted(namespaceOf.get(x.to) ?? "");
+    const stale = v.applied.stale.filter((e) => namespaces.length === 0 || entryNamespaces(e, namespaceOf).some(wanted));
+    const shown = new Set(stale.map(entryKey));
+    violations = {
+      fresh: v.applied.fresh.filter(inNamespaces),
+      stale,
+      goneViolations: v.gone.filter((x) => entriesOf(x).some((e) => shown.has(entryKey(e)))).length,
+      already: v.applied.frozen.filter(inNamespaces).length,
+    };
+  }
+  const pairWanted = (c: { from: string; to: string }) => wanted(c.from) || wanted(c.to);
+  return {
+    namespaceOf,
+    ...(violations ? { violations } : {}),
+    added: comparison.namespaces.added.filter(pairWanted),
+    removed: comparison.namespaces.removed.filter(pairWanted),
+    shifted: comparison.namespaces.shifted.filter(pairWanted),
+    newTypes: comparison.types.added.filter((t) => wanted(t.namespace)),
+    goneTypes: comparison.types.removed.filter((t) => wanted(t.namespace)),
+  };
+}
+
 const UNAVAILABLE: Record<"no-rules" | "current" | "base", string> = {
   "no-rules": "Violations not compared: this project has no blueprint.yml.",
   current: "Violations not compared: blueprint.yml has problems (detect_architecture_violation lists them).",
@@ -187,10 +231,8 @@ const UNAVAILABLE: Record<"no-rules" | "current" | "base", string> = {
 };
 
 function build(subject: CompareSubject, base: DependencyGraph, current: DependencyGraph, comparison: ArchitectureComparison, q: EffectiveQuery): OutputDocument {
-  const wanted = q.namespaces.length === 0 ? () => true : (ns: string) => q.namespaces.includes(ns);
+  const { violations: selected, added, removed, shifted, newTypes, goneTypes } = selectChanges(base, current, comparison, q.namespaces);
   const show_ = (s: CompareSection) => q.section === "all" || q.section === s;
-  const namespaceOf = new Map<string, string>();
-  for (const g of [base, current]) for (const n of g.nodes) if (n.origin === "source" && !namespaceOf.has(n.id)) namespaceOf.set(n.id, n.namespace);
   const groups: OutputGroup[] = [];
   const narrowTo = (section: CompareSection) => narrowing(q, { ...q, section });
 
@@ -213,20 +255,12 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
   if (notes.length > 0) groups.push({ name: "notes", head: `Notes: ${plural(notes.length, "note")} on how this comparison was made.`, sections: [{ head: "notes", items: notes.map((label) => ({ label })) }] });
 
   // Violations: the base's keys act as a baseline for the current violations (ADR-0018).
-  let newViolations = 0;
-  let goneEntries = 0;
-  let goneViolations = 0;
-  let already = 0;
-  if ("applied" in v) {
-    const inNamespaces = (x: Violation) =>
-      x.kind === "unassigned" ? wanted(x.namespace) : x.kind === "cycle" ? x.namespaces.some(wanted) : wanted(namespaceOf.get(x.from) ?? "") || wanted(namespaceOf.get(x.to) ?? "");
-    const fresh = v.applied.fresh.filter(inNamespaces);
-    const stale = v.applied.stale.filter((e) => q.namespaces.length === 0 || entryNamespaces(e, namespaceOf).some(wanted));
-    newViolations = fresh.length;
-    goneEntries = stale.length;
-    const shown = new Set(stale.map(entryKey));
-    goneViolations = v.gone.filter((x) => entriesOf(x).some((e) => shown.has(entryKey(e)))).length;
-    already = v.applied.frozen.filter(inNamespaces).length;
+  const newViolations = selected?.fresh.length ?? 0;
+  const goneEntries = selected?.stale.length ?? 0;
+  const goneViolations = selected?.goneViolations ?? 0;
+  const already = selected?.already ?? 0;
+  if ("applied" in v && selected) {
+    const { fresh, stale } = selected;
     if (show_("violations")) {
       const marks: BaselineMarks = { frozen: () => false, newEdge: v.applied.isNewEdge, since: "the base" };
       for (const { group } of ruleGroups(current, v.report, fresh, marks)) {
@@ -247,10 +281,6 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
   }
 
   // Dependencies between packages: new and gone. The ones both points have come after the types.
-  const pairWanted = (c: { from: string; to: string }) => wanted(c.from) || wanted(c.to);
-  const added = comparison.namespaces.added.filter(pairWanted);
-  const removed = comparison.namespaces.removed.filter(pairWanted);
-  const shifted = comparison.namespaces.shifted.filter(pairWanted);
   if (show_("dependencies")) {
     const narrow = narrowTo("dependencies");
     const extra = narrow ? { narrow } : {};
@@ -262,8 +292,6 @@ function build(subject: CompareSubject, base: DependencyGraph, current: Dependen
     }
   }
 
-  const newTypes = comparison.types.added.filter((t) => wanted(t.namespace));
-  const goneTypes = comparison.types.removed.filter((t) => wanted(t.namespace));
   if (show_("types")) {
     const narrow = narrowTo("types");
     const extra = narrow ? { narrow } : {};

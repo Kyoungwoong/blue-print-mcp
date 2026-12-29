@@ -26,3 +26,4 @@
 | [0020](0020-drop-check-document-drift.md) | `check_document_drift`는 만들지 않는다. 글로 쓴 문서는 에이전트가 기존 도구로 대조하고, 계속 지킬 내용은 `blueprint.yml`에 적는다 | Accepted |
 | [0021](0021-unmatched-selectors.md) | 맞는 클래스가 하나도 없는 레이어·모듈·`forbidden.from`은 위반 검사 결과에 안내로 알리고, 아무 타입도 없는 `basePackage`는 설정 오류로 본다 | Accepted |
 | [0022](0022-npm-package.md) | npm에는 `java-blueprint-mcp`라는 이름으로 배포하고, 실행 명령은 MCP 서버 하나만 둔다 | Accepted |
+| [0023](0023-compare-view.md) | `compare_architecture`에 MCP Apps 화면을 붙인다. 바뀐 패키지 의존만 두 열로 그리고, 데이터는 `_meta`로 보내며, 글 결과는 그대로 둔다 | Proposed |
