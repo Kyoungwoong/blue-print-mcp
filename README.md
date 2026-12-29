@@ -1,8 +1,10 @@
-# blue-print-mcp (가제)
+# blue-print-mcp
 
 [English](README.en.md)
 
 > Java 프로젝트의 **실제 소스코드**를 기준으로 아키텍처를 파악하고, 규칙 위반과 변경 영향을 AI 코딩 에이전트에게 알려주는 MCP 서버
+>
+> npm 패키지 이름은 **`java-blueprint-mcp`** 입니다. 이름이 비슷한 `blueprint-mcp`는 다른 프로젝트입니다.
 
 **상태:** 계획한 로드맵(Phase 0–4)을 마쳤습니다. Phase 1의 핵심 엔진(Java 파싱 → 의존성 그래프 → 순환 탐지)은 라이브러리로 완성됐고, MCP 도구 `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact`, `compare_architecture`를 stdio 서버로 제공하고, Claude Code hook으로 편집한 턴의 끝에 위반과 돌려 볼 테스트를 알려 줍니다. 규칙은 프로젝트 루트의 `blueprint.yml`에 씁니다.
 
@@ -43,35 +45,29 @@ blue-print-mcp는 **AI 에이전트가 작업 루프 안에서 직접 호출**�
 
 ## 시작하기
 
-### 1. 준비와 빌드
+### 1. 준비
 
 - Node.js 22.18 이상
 - git (`compare_architecture`를 쓸 때만)
 
-아직 npm에 배포하지 않았으므로 저장소를 받아 빌드합니다. 분석할 Java 프로젝트를 빌드할 필요는 없고, JDK도 필요 없습니다.
-
-```sh
-git clone https://github.com/Kyoungwoong/blue-print-mcp.git
-cd blue-print-mcp
-npm install && npm run build
-```
+분석할 Java 프로젝트를 빌드할 필요는 없고, JDK도 필요 없습니다.
 
 ### 2. MCP 서버 등록
 
 분석할 Java 프로젝트 디렉터리를 인자로 줍니다. 인자를 빼면 서버의 작업 디렉터리를 분석합니다. Claude Code라면 Java 프로젝트에서 다음을 실행합니다.
 
 ```sh
-claude mcp add blue-print -- node /path/to/blue-print-mcp/dist/mcp/main.js /path/to/java-project
+claude mcp add blue-print -- npx -y java-blueprint-mcp /path/to/java-project
 ```
 
-`.mcp.json`에 직접 써도 됩니다. stdio 서버를 지원하는 다른 MCP 클라이언트도 같은 명령과 인자로 등록합니다.
+처음에는 패키지를 받느라 연결이 몇 초 늦을 수 있습니다. `.mcp.json`에 직접 써도 됩니다. stdio 서버를 지원하는 다른 MCP 클라이언트도 같은 명령과 인자로 등록합니다.
 
 ```json
 {
   "mcpServers": {
     "blue-print": {
-      "command": "node",
-      "args": ["/path/to/blue-print-mcp/dist/mcp/main.js", "/path/to/java-project"]
+      "command": "npx",
+      "args": ["-y", "java-blueprint-mcp", "/path/to/java-project"]
     }
   }
 }
@@ -163,10 +159,12 @@ Architecture check: 1 violation (1 error, 0 warnings) from 3 rules (2 without vi
 규칙을 처음 도입한 프로젝트에는 이미 위반이 있습니다. 지금 위반을 기준선으로 동결하면, `detect_architecture_violation`과 hook은 그 뒤에 생긴 **새 위반만** 보여 줍니다([ADR-0016](docs/adr/0016-violation-baseline.md)).
 
 ```sh
-node /path/to/blue-print-mcp/dist/cli/main.js baseline --root /path/to/java-project
+npm install -g java-blueprint-mcp
+node "$(npm root -g)/java-blueprint-mcp/dist/cli/main.js" baseline --root /path/to/java-project
 ```
 
 - 루트에 `blueprint-baseline.json`을 씁니다. `blueprint.yml`과 함께 커밋합니다. 항목은 정렬해 한 줄에 하나씩 쓰므로 diff와 병합 충돌이 항목 단위로 보입니다.
+- 명령은 전역으로 설치한 패키지의 파일을 `node`로 실행합니다(`npm root -g`가 설치된 위치를 출력합니다). `npx`로 부르는 명령은 MCP 서버뿐입니다([ADR-0022](docs/adr/0022-npm-package.md)).
 - `--root`를 빼면 현재 디렉터리입니다. 다시 실행하면 파일을 새로 쓰고, 추가·제거한 항목 수를 출력합니다.
 - `blueprint.yml`이 없거나 문제가 있으면 아무것도 쓰지 않고 0이 아닌 코드로 끝납니다.
 - 키는 규칙이 판정한 단위입니다. 의존 위반은 타입 쌍, 레이어·모듈에 속하지 않은 클래스는 그 타입, 순환은 그 수준의 간선 하나하나입니다. 그래서 동결된 순환에 간선이 하나 더 생기면 새 위반이 되고, 새 간선에 `(new)`가 붙습니다. 패키지·모듈 순환은 패키지·모듈 쌍 단위라서, 이미 동결된 패키지 간선을 따라 타입 의존이 더 생겨도 새 위반이 아닙니다.
@@ -185,7 +183,7 @@ node /path/to/blue-print-mcp/dist/cli/main.js baseline --root /path/to/java-proj
 
 위반, 테스트, 직접 의존이 모두 없으면 아무것도 하지 않습니다. 분석이 실패하거나 시간을 넘겨도 에이전트를 막지 않습니다.
 
-빌드한 뒤 `.claude/settings.json`(또는 `~/.claude/settings.json`)에 추가합니다. `command`와 `args`로 쓰면 셸을 거치지 않아 Windows에서도 경로 인용 문제가 없습니다(`node`가 PATH에 있어야 합니다).
+패키지를 전역으로 설치하고(`npm install -g java-blueprint-mcp`), `.claude/settings.json`(또는 `~/.claude/settings.json`)에 추가합니다. `<npm root -g>`는 그 명령이 출력한 경로로 바꿉니다. Windows 경로도 `/`로 씁니다. `command`와 `args`로 쓰면 셸을 거치지 않아 Windows에서도 경로 인용 문제가 없습니다(`node`가 PATH에 있어야 합니다).
 
 ```json
 {
@@ -193,12 +191,12 @@ node /path/to/blue-print-mcp/dist/cli/main.js baseline --root /path/to/java-proj
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit",
-        "hooks": [{ "type": "command", "command": "node", "args": ["/path/to/blue-print-mcp/dist/hook/main.js", "record"], "timeout": 10 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["<npm root -g>/java-blueprint-mcp/dist/hook/main.js", "record"], "timeout": 10 }]
       }
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "node", "args": ["/path/to/blue-print-mcp/dist/hook/main.js", "report"], "timeout": 60 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["<npm root -g>/java-blueprint-mcp/dist/hook/main.js", "report"], "timeout": 60 }]
       }
     ]
   }
@@ -265,13 +263,16 @@ MCP 서버, hook, `baseline` 명령은 파일마다 파싱한 결과를 분석 �
 ## 개발
 
 ```sh
+git clone https://github.com/Kyoungwoong/blue-print-mcp.git
+cd blue-print-mcp
 npm install
+npm run build
 npm run typecheck
 npm test
 npm run test:hooks
 ```
 
-PR에서는 Windows, Linux, macOS에서 같은 검사가 돌아갑니다. 설계를 바꾸는 변경은 [`docs/adr/`](docs/adr/)의 관련 ADR을 먼저 봅니다.
+빌드한 서버는 `node dist/mcp/main.js /path/to/java-project`로 실행합니다. PR에서는 Windows, Linux, macOS에서 같은 검사가 돌아갑니다. 설계를 바꾸는 변경은 [`docs/adr/`](docs/adr/)의 관련 ADR을 먼저 봅니다.
 
 ## License
 

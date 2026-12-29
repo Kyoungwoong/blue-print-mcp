@@ -1,8 +1,10 @@
-# blue-print-mcp (working title)
+# blue-print-mcp
 
 [한국어](README.md)
 
 > An MCP server that reads the **actual source code** of a Java project, and tells AI coding agents about its architecture, its rule violations and the impact of a change.
+>
+> The npm package is **`java-blueprint-mcp`**. The similarly named `blueprint-mcp` is a different project.
 
 **Status:** the planned roadmap (Phases 0–4) is done. The core engine (Java parsing → dependency graph → cycle detection) is a library. The MCP tools `get_dependency_graph`, `detect_architecture_violation`, `analyze_change_impact` and `compare_architecture` are served over stdio, and a Claude Code hook reports violations and the tests to run at the end of a turn that edited Java files. Rules live in `blueprint.yml` at the root of your project.
 
@@ -45,35 +47,29 @@ So the main task is to design **output that an LLM can read and act on at once**
 
 ## Getting started
 
-### 1. Requirements and build
+### 1. Requirements
 
 - Node.js 22.18 or later
 - git (only for `compare_architecture`)
 
-The package is not on npm yet, so clone the repository and build it. The Java project you analyze does not have to be built, and you do not need a JDK.
-
-```sh
-git clone https://github.com/Kyoungwoong/blue-print-mcp.git
-cd blue-print-mcp
-npm install && npm run build
-```
+The Java project you analyze does not have to be built, and you do not need a JDK.
 
 ### 2. Register the MCP server
 
 Give the directory of your Java project as the argument. Without it, the server analyzes its working directory. With Claude Code, run this in your Java project:
 
 ```sh
-claude mcp add blue-print -- node /path/to/blue-print-mcp/dist/mcp/main.js /path/to/java-project
+claude mcp add blue-print -- npx -y java-blueprint-mcp /path/to/java-project
 ```
 
-You can also write it in `.mcp.json` yourself. Other MCP clients that support stdio servers take the same command and arguments.
+The first connection can take a few seconds longer, while the package is downloaded. You can also write it in `.mcp.json` yourself. Other MCP clients that support stdio servers take the same command and arguments.
 
 ```json
 {
   "mcpServers": {
     "blue-print": {
-      "command": "node",
-      "args": ["/path/to/blue-print-mcp/dist/mcp/main.js", "/path/to/java-project"]
+      "command": "npx",
+      "args": ["-y", "java-blueprint-mcp", "/path/to/java-project"]
     }
   }
 }
@@ -167,10 +163,12 @@ There is no separate tool that checks a prose design document against the code. 
 A project that adopts rules for the first time already has violations. If you freeze them in a baseline, `detect_architecture_violation` and the hook show only the **new violations** that appear afterwards ([ADR-0016](docs/adr/0016-violation-baseline.md)).
 
 ```sh
-node /path/to/blue-print-mcp/dist/cli/main.js baseline --root /path/to/java-project
+npm install -g java-blueprint-mcp
+node "$(npm root -g)/java-blueprint-mcp/dist/cli/main.js" baseline --root /path/to/java-project
 ```
 
 - It writes `blueprint-baseline.json` at the root. Commit it together with `blueprint.yml`. Entries are sorted and written one per line, so diffs and merge conflicts show up entry by entry.
+- The command runs a file of the globally installed package with `node` (`npm root -g` prints where it is). Only the MCP server can be run through `npx` ([ADR-0022](docs/adr/0022-npm-package.md)).
 - Without `--root`, the current directory is used. Running it again rewrites the file and prints how many entries were added and removed.
 - If `blueprint.yml` is missing or has a problem, nothing is written and the exit code is not 0.
 - A key is the unit that the rule judges. For a dependency violation it is a pair of types, for a class in no layer or module it is that type, and for a cycle it is each edge at that level. So when a frozen cycle gains an edge, that is a new violation, and the new edge is marked `(new)`. Package and module cycles go by pairs of packages or modules, so more type dependencies along a frozen package edge are not a new violation.
@@ -189,7 +187,7 @@ This hook gives the agent results at the end of a turn that edited Java files, e
 
 If there are no violations, tests or direct dependents, it does nothing. If the analysis fails or runs out of time, it does not block the agent.
 
-After building, add this to `.claude/settings.json` (or `~/.claude/settings.json`). Written as `command` and `args`, it does not go through a shell, so paths need no quoting on Windows either (`node` must be on the PATH).
+Install the package globally (`npm install -g java-blueprint-mcp`) and add this to `.claude/settings.json` (or `~/.claude/settings.json`). Replace `<npm root -g>` with the path that command prints. Use `/` in Windows paths too. Written as `command` and `args`, it does not go through a shell, so paths need no quoting on Windows either (`node` must be on the PATH).
 
 ```json
 {
@@ -197,12 +195,12 @@ After building, add this to `.claude/settings.json` (or `~/.claude/settings.json
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit",
-        "hooks": [{ "type": "command", "command": "node", "args": ["/path/to/blue-print-mcp/dist/hook/main.js", "record"], "timeout": 10 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["<npm root -g>/java-blueprint-mcp/dist/hook/main.js", "record"], "timeout": 10 }]
       }
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "node", "args": ["/path/to/blue-print-mcp/dist/hook/main.js", "report"], "timeout": 60 }]
+        "hooks": [{ "type": "command", "command": "node", "args": ["<npm root -g>/java-blueprint-mcp/dist/hook/main.js", "report"], "timeout": 60 }]
       }
     ]
   }
@@ -269,13 +267,16 @@ Phase 5 of the first plan (`check_document_drift`, finding where design document
 ## Development
 
 ```sh
+git clone https://github.com/Kyoungwoong/blue-print-mcp.git
+cd blue-print-mcp
 npm install
+npm run build
 npm run typecheck
 npm test
 npm run test:hooks
 ```
 
-Pull requests run the same checks on Windows, Linux and macOS. Before a change to the design, read the related ADR in [`docs/adr/`](docs/adr/).
+Run the built server with `node dist/mcp/main.js /path/to/java-project`. Pull requests run the same checks on Windows, Linux and macOS. Before a change to the design, read the related ADR in [`docs/adr/`](docs/adr/).
 
 ## License
 
