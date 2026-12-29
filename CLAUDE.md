@@ -2,7 +2,7 @@
 
 Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반·변경 영향을 AI 에이전트에게 알려주는 MCP 서버. 구현은 TypeScript(Node.js).
 
-- 문제 정의와 로드맵: [README.md](README.md)
+- 소개와 시작 방법: [README.md](README.md), 자세한 사용법: [docs/usage.ko.md](docs/usage.ko.md)
 - 설계 결정: [docs/adr/](docs/adr/README.md). **작업 전에 관련 ADR을 먼저 읽는다.**
 - 현재 단계: **계획한 로드맵(Phase 0–4) 완료**. ADR-0015의 순서대로 기준선(ADR-0016), 분석 캐시(ADR-0017), `compare_architecture`(ADR-0018: git 기준 시점을 그때 분석해 작업 트리와 비교)를 구현했고, `analyze_architecture`는 기존 도구로 충분해 만들지 않는다(ADR-0019). Phase 5였던 `check_document_drift`도 만들지 않는다(ADR-0020). Phase 1 핵심 엔진, Phase 2 최소 MCP 서버(`get_dependency_graph`, `detect_architecture_violation`, 도그푸딩과 그 반영 ADR-0011), Phase 3(`analyze_change_impact`(ADR-0013), 에이전트 hook(ADR-0014), 각 도그푸딩)은 완료
 
@@ -65,7 +65,7 @@ Java 프로젝트의 소스코드를 정적 분석해 아키텍처 규칙 위반
 
 ## 컨벤션
 
-- 문서(README, ADR): 한국어. 코드 식별자·코드 주석: 영어. `README.en.md`는 `README.md`의 영어판이다. 한쪽을 고치면 다른 쪽도 같은 PR에서 고친다.
+- README: `README.md`는 영어(기본), `README.ko.md`는 한국어판이다. 무엇을 하는 도구인지와 어떻게 쓰는지만 짧게 쓰고, 자세한 동작은 `docs/usage.md`(영어)와 `docs/usage.ko.md`에 둔다. 한쪽 언어를 고치면 다른 쪽도 같은 PR에서 고친다. ADR 등 다른 문서는 한국어, 코드 식별자·코드 주석은 영어.
 - 커밋 메시지: `type: 요약` (feat, fix, docs, refactor, test, chore). 본문은 한국어 가능.
 - 커밋과 push는 사용자가 요청할 때만 한다. 사용자가 `/pr`을 호출하거나 "PR 올려줘"처럼 PR 생성을 요청하면, 그 요청에는 해당 PR의 리뷰 반영 커밋·push(최대 3라운드)와, 리뷰어가 CLEAN을 준 뒤의 머지까지 포함된 것으로 본다. 에이전트가 스스로 판단해 `/pr`을 시작하지는 않는다.
 
